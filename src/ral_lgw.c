@@ -43,6 +43,10 @@
 #if defined(CFG_sx1302)
 #include "lgw/loragw_sx1302_timestamp.h"
 extern timestamp_counter_t counter_us; // from loragw_sx1302.c
+// SX1302 HAL uses LGW_LBT_NOT_ALLOWED instead of LGW_LBT_ISSUE
+#ifndef LGW_LBT_ISSUE
+#define LGW_LBT_ISSUE LGW_LBT_NOT_ALLOWED
+#endif
 #endif // defined(CFG_sx1302)
 
 #define RAL_MAX_RXBURST 10

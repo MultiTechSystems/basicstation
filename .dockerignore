@@ -1,0 +1,21 @@
+.venv/
+.git/
+.github/
+.cursor/
+build-*/
+build-local/
+pyenv/
+docs/
+__pycache__/
+*.pyc
+*.o
+*.so
+*.a
+*.gcno
+*.gcda
+*.info
+coverage-*/
+
+# Exclude deps build artifacts (keep only source prep scripts)
+deps/*/platform-*
+deps/*/git-repo

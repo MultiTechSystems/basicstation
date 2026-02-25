@@ -39,7 +39,16 @@ These measure different events and cannot be combined. The correct approach (now
 **Status:** `fts` field is populated in both `ral_lgw.c` (single-concentrator) and
 `ral_slave.c` (master/slave mode) for SX1302/SX1303 when `ftime_received` is set by HAL.
 
-## Completed Today (2026-01-23)
+## Completed Today (2026-02-24)
+
+- Aligned SX1302/SX1303 simulator with mtbasicstationenhanced implementation:
+  - Added `Lgw1302` class to `pysys/simutils.py` with proper SX1302 packet structures
+  - Added `src/lgwsim1302.c` - true SX1302 HAL simulator with SF5-SF12 support
+  - Updated `setup.gmk` to use `lgwsim1302` and `lgw1302` headers for testsim1302/testms1302 variants
+  - Auto-detection of HAL type based on handshake packet size (288 vs 292 bytes)
+  - Proper SX1302 packet structure with different field layouts and plain SF values
+
+## Completed (2026-01-23)
 
 - Added `rpi64` platform support for 64-bit Raspberry Pi OS (aarch64)
 - Added `v5.0.1-rpi64.patch` for the SX1301 HAL
