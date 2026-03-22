@@ -48,6 +48,7 @@ ustime_t ts_normalizeTimespanMCU (ustime_t timespan);
 ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr);
 void     ts_setTimesyncLns (ustime_t xtime, sL_t gpstime);
 void     ts_processTimesyncLns (ustime_t txtime, ustime_t rxtime, sL_t servertime);
+void     ts_initServerTime (sL_t gpstime, double muxtime);
 void     ts_iniTimesync ();
 
 // ------------------------------
