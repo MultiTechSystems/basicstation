@@ -1110,6 +1110,13 @@ static void s2e_txtimeout (tmr_t* tmr) {
 static void s2e_bcntimeout (tmr_t* tmr) {
     s2ctx_t* s2ctx = tmr->ctx;
     ustime_t now = rt_getTime();
+
+    // Check if beaconing is disabled (e.g., for NTP-only gateways)
+    if( BCN_DISABLED ) {
+        LOG(MOD_S2E|DEBUG, "Beaconing disabled via config");
+        return;  // Don't reschedule - beaconing stays off
+    }
+
     sL_t xtime = ts_ustime2xtime(0, now);
     sL_t gpstime = ts_xtime2gpstime(xtime);
     double lat, lon;
@@ -1912,12 +1919,16 @@ static int handle_router_config (s2ctx_t* s2ctx, ujdec_t* D) {
     }
     if( (bcn.ctrl&0xF0) != 0 ) {
         // At least one beacon frequency was specified
-        LOG(MOD_S2E|INFO, "Beaconing every %~T on %F(%d) @ DR%d (frame layout %d/%d/%d)",
-            BEACON_INTVL, bcn.freqs[0],
-            (bcn.ctrl>>4), bcn.ctrl & 0xF,
-            bcn.layout[0], bcn.layout[1], bcn.layout[2]);
-        s2ctx->bcn = bcn;
-        s2e_bcntimeout(&s2ctx->bcntimer);
+        if( BCN_DISABLED ) {
+            LOG(MOD_S2E|INFO, "Beaconing disabled via BCN_DISABLED config");
+        } else {
+            LOG(MOD_S2E|INFO, "Beaconing every %~T on %F(%d) @ DR%d (frame layout %d/%d/%d)",
+                BEACON_INTVL, bcn.freqs[0],
+                (bcn.ctrl>>4), bcn.ctrl & 0xF,
+                bcn.layout[0], bcn.layout[1], bcn.layout[2]);
+            s2ctx->bcn = bcn;
+            s2e_bcntimeout(&s2ctx->bcntimer);
+        }
     }
     return 1;
 }

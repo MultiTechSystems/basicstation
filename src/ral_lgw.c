@@ -211,7 +211,13 @@ int ral_tx (txjob_t* txjob, s2ctx_t* s2ctx, int nocca) {
 
     if( txjob->preamble == 0 ) {
         if( txjob->txflags & TXFLAG_BCN ) {
-            pkt_tx.tx_mode = ON_GPS;
+            // Use ON_GPS only if PPS is enabled, otherwise use TIMESTAMPED
+            if( pps_en ) {
+                pkt_tx.tx_mode = ON_GPS;
+            } else {
+                pkt_tx.tx_mode = TIMESTAMPED;
+                LOG(MOD_RAL|INFO, "Beacon using TIMESTAMPED mode (no PPS)");
+            }
             pkt_tx.preamble = 10;
             pkt_tx.invert_pol = false;
             pkt_tx.no_header  = true;

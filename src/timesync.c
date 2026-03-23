@@ -648,6 +648,14 @@ void ts_processTimesyncLns (ustime_t txtime, ustime_t rxtime, sL_t gpstime) {
     if( sys_modePPS == PPS_FUZZY ) {
         // In this timing mode the PPS of the gateway and the PPS of the server are not aligned.
         // This mode facilitates beaconing while not perfectly aligned to an absolute GPS time.
+        if( timesyncs[0].xtime == 0 ) {
+            // Radio hasn't synced yet - store gpstime for later
+            if( !pendingServerGpstime ) {
+                pendingServerGpstime = gpstime;
+                LOG(MOD_SYN|DEBUG, "Fuzzy timesync: waiting for MCU sync (stored gpstime=%ld)", gpstime);
+            }
+            return;
+        }
         sL_t xtime = ustime2xtime(&timesyncs[0], (txtime + rxtime)/2);
         LOG(MOD_SYN|INFO, "Timesync with LNS - fuzzy PPS: tx/rx=0x%lX..0x%lX xtime=0x%lX gpsOffset=0x%lX", txtime, rxtime, xtime, gpsOffset);
         ts_setTimesyncLns(xtime, gpstime);

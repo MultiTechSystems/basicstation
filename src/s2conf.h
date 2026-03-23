@@ -192,6 +192,7 @@ CONF_PARAM(TX_AIM_GAP          , ustime, tspan_s ,      DFLT_TX_AIM_GAP, "aim fo
 CONF_PARAM(TX_MAX_AHEAD        , ustime, tspan_s ,    DFLT_TX_MAX_AHEAD, "maximum time message can be scheduled into the future")
 CONF_PARAM(TXCHECK_FUDGE       , ustime, tspan_s ,   DFLT_TXCHECK_FUDGE, "check radio state this time into ongoing TX")
 CONF_PARAM(BEACON_INTVL        , ustime, tspan_s ,    DFLT_BEACON_INTVL, "beaconing interval")
+CONF_PARAM(BCN_DISABLED        ,     u4,    bool ,              "false", "disable beaconing (for NTP-only gateways)")
 CONF_PARAM(TLS_SNI             ,     u4,    bool ,               "true", "Set and verify server name of TLS connections")
 CONF_PARAM(TEMP_COMP_UPDATE    , ustime, tspan_s ,             "\"5m\"", "interval for updating temperature")
 
