@@ -135,3 +135,79 @@ Station exits after 15 consecutive drift failures.
 | Field | Type | Description |
 |-------|------|-------------|
 | `gps_enable` | boolean | Enable/disable GPS processing (default: current state) |
+
+## Fuzzy PPS Mode (NTP-Only Gateways)
+
+For gateways without GPS/PPS hardware, Fuzzy PPS mode enables Class B operation using NTP-synchronized time.
+
+### Configuration
+
+Enable in `station.conf`:
+
+```json
+{
+  "station_conf": {
+    "pps": "fuzzy"
+  }
+}
+```
+
+**Important:** Use `"pps": "fuzzy"`, not `"gps": "fuzzy"`. The `gps` field sets the GPS device path.
+
+### How It Works
+
+1. **GPS time derivation**: GPS time is derived from the standard `MuxTime` field in `router_config`:
+   ```
+   gpstime = (MuxTime - 315964800 + 18) × 10⁶
+   ```
+   Where 315964800 is the GPS epoch (Jan 6, 1980) and 18 is leap seconds.
+
+2. **Deferred beacon scheduling**: Beacon jobs are created only 5 seconds before TX (not minutes ahead), ensuring `xtime` is calculated with the current `gpsOffset`.
+
+3. **Continuous gpsOffset updates**: The `gpsOffset` is updated from periodic LNS timesync messages to track NTP drift.
+
+4. **TIMESTAMPED TX mode**: Beacons use `TIMESTAMPED` mode (internal counter) instead of `ON_GPS` mode.
+
+### Requirements
+
+- NTP-synchronized gateway (±100ms accuracy recommended)
+- LNS that sends `MuxTime` in `router_config` (standard for TTS, TTN, ChirpStack)
+- No server-side patches required
+
+### Supported Features
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| Class B beacons | ✓ | Deferred scheduling for accuracy |
+| Class B ping slots | ✓ | Full support |
+| Class C deterministic (CDC) | ✓ | Absolute time scheduling |
+| Class A | ✓ | No timing requirements |
+
+### Limitations
+
+- Timing accuracy depends on NTP sync quality (~100-200ms typical)
+- Not suitable for multi-gateway Class B deployments requiring GPS-level sync
+- Beacon timing may drift slightly between NTP updates
+
+### Troubleshooting
+
+**Logs to look for:**
+
+```
+[SYN:INFO] Fuzzy mode: initialized ppsOffset=0 from MuxTime (gpstime=...)
+[SYN:INFO] Fuzzy mode: established gpsOffset from MuxTime
+[S2E:DEBU] Beacon deferred: ...s until TX, scheduling 5s ahead
+[S00:INFO] Beacon using TIMESTAMPED mode (no PPS)
+```
+
+**Common issues:**
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| "Cannot convert GPS time" | MuxTime not received | Check LNS connection |
+| Beacon TX failures | gpsOffset not established | Wait for timesync |
+| Device not receiving beacons | NTP drift too large | Improve NTP sync |
+
+### Feature Flag
+
+**`pps-fuzzy`** - Indicates station supports NTP-only Class B via fuzzy PPS mode.
