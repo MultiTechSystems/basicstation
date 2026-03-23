@@ -1254,8 +1254,6 @@ static int handle_router_config (s2ctx_t* s2ctx, ujdec_t* D) {
     s2bcn_t bcn = { 0 };
     lbt_config_t lbt_config = { 0 };  // LBT config from LNS
     u1_t lbt_enabled_explicit = 0;    // 0=not set, 1=false, 2=true
-    sL_t server_time_gpstime = 0;     // for deferred ts_initServerTime call
-    double server_time_muxtime = 0;
 
     s2ctx->txpow = 14 * TXPOW_SCALE;  // builtin default
     s2ctx->ccaEnabled = 0;            // reset CCA state for new router_config
@@ -1808,19 +1806,6 @@ static int handle_router_config (s2ctx_t* s2ctx, ujdec_t* D) {
             uj_exitObject(D);
             break;
         }
-        case J_server_time: {
-            uj_enterObject(D);
-            ujcrc_t stf;
-            while( (stf = uj_nextField(D)) ) {
-                switch(stf) {
-                case J_gpstime: server_time_gpstime = uj_int(D); break;
-                case J_MuxTime: server_time_muxtime = uj_num(D); break;
-                default: uj_skipValue(D); break;
-                }
-            }
-            uj_exitObject(D);
-            break;
-        }
         default: {
             LOG(MOD_S2E|WARNING, "Unknown field in router_config - ignored: %s (0x%X)", D->field.name, D->field.crc);
             uj_skipValue(D);
@@ -1857,9 +1842,11 @@ static int handle_router_config (s2ctx_t* s2ctx, ujdec_t* D) {
         }
     }
     ts_iniTimesync();
-    // Apply server_time after ts_iniTimesync so pendingServerGpstime isn't cleared
-    if( server_time_gpstime != 0 ) {
-        ts_initServerTime(server_time_gpstime, server_time_muxtime);
+    // Initialize fuzzy PPS from MuxTime - derive GPS time from Unix timestamp
+    // GPS epoch = 315964800 (Jan 6, 1980), leap seconds = 18 (UTC behind GPS)
+    if( sys_modePPS == PPS_FUZZY && s2ctx->muxtime > 0 ) {
+        sL_t gpstime = (sL_t)((s2ctx->muxtime - 315964800 + 18) * 1e6);
+        ts_initServerTime(gpstime, s2ctx->muxtime);
     }
     // Handle explicit lbt_enabled override from LNS
     if( lbt_enabled_explicit ) {

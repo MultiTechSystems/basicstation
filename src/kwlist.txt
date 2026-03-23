@@ -119,7 +119,6 @@ schedule
 seqno
 server_address
 serv_port
-server_time
 spread_factor
 start
 station_conf
