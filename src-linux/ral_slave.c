@@ -213,8 +213,14 @@ static void pipe_read (aio_t* aio) {
                 pkt_tx.invert_pol = true;
                 pkt_tx.no_header  = false;
 
-                if( (txreq->rps & RPS_BCN) ) {  
-                    pkt_tx.tx_mode = ON_GPS;
+                if( (txreq->rps & RPS_BCN) ) {
+                    // Use ON_GPS only if PPS is enabled, otherwise use TIMESTAMPED
+                    if( pps_en ) {
+                        pkt_tx.tx_mode = ON_GPS;
+                    } else {
+                        pkt_tx.tx_mode = TIMESTAMPED;
+                        LOG(MOD_RAL|INFO, "Beacon using TIMESTAMPED mode (no PPS)");
+                    }
                     pkt_tx.preamble = 10;
                     pkt_tx.invert_pol = false;
                     pkt_tx.no_header  = true;

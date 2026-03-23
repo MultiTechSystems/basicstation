@@ -122,6 +122,7 @@
 #define J_seqno                ((ujcrc_t)(0x709FF915))
 #define J_server_address       ((ujcrc_t)(0x338DDCAD))
 #define J_serv_port            ((ujcrc_t)(0x7405B388))
+#define J_server_time          ((ujcrc_t)(0xD01C883E))
 #define J_spread_factor        ((ujcrc_t)(0xD933EFAA))
 #define J_start                ((ujcrc_t)(0x61BEF413))
 #define J_station_conf         ((ujcrc_t)(0xE4AA60B9))

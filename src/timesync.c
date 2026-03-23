@@ -643,8 +643,12 @@ void ts_setTimesyncLns (ustime_t xtime, sL_t gpstime) {
 
 // Server reported back a timestamp - infer GPS second label for a specific PPS edge
 void ts_processTimesyncLns (ustime_t txtime, ustime_t rxtime, sL_t gpstime) {
-    if( ppsOffset < 0 || rxtime - txtime >= 2*PPM || gpsOffset )
-        return;    // need ppsOffset || roundtrip too long || we already have a solution
+    if( ppsOffset < 0 || rxtime - txtime >= 2*PPM )
+        return;    // need ppsOffset || roundtrip too long
+    // In fuzzy mode, continuously update gpsOffset to track drift for ping slots
+    // (beacons use xtime calculated at schedule time to avoid mid-flight shifts)
+    if( gpsOffset && sys_modePPS != PPS_FUZZY )
+        return;    // non-fuzzy mode: already have a solution
     if( sys_modePPS == PPS_FUZZY ) {
         // In this timing mode the PPS of the gateway and the PPS of the server are not aligned.
         // This mode facilitates beaconing while not perfectly aligned to an absolute GPS time.

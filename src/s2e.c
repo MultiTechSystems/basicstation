@@ -35,6 +35,7 @@
 #include "timesync.h"
 #include "sx130xconf.h"
 #include "tcpb.h"
+#include "sys.h"
 
 
 u1_t s2e_dcDisabled;    // no duty cycle limits - override for test/dev
@@ -1022,7 +1023,6 @@ ustime_t s2e_nextTxAction (s2ctx_t* s2ctx, u1_t txunit) {
             curr, txdelta, rt_ustime2utc(curr->txtime));
         return curr->txtime - TX_AIM_GAP;
     }
-
     // Re-calc exact xtime based on latest timesync data
     if( curr->gpstime ) {
         // Recalc xtime against latest time sync data
@@ -1036,6 +1036,18 @@ ustime_t s2e_nextTxAction (s2ctx_t* s2ctx, u1_t txunit) {
     if( curr->xtime == 0 ) {
         LOG(MOD_S2E|ERROR, "%J - time sync problems - trying alternative", curr);
         goto check_alt;
+    }
+    // Re-check after timesync recalc - if we missed the window, try alternative
+    if( txdelta < TX_MIN_GAP ) {
+        LOG(MOD_S2E|ERROR, "%J - missed TX after timesync recalc: txdelta=%~T", curr, txdelta);
+        goto check_alt;
+    }
+    // After timesync recalc, if we're still near the AIM_GAP edge, wait for closer TX time
+    // This handles fuzzy timesync drift that can leave us with ~74ms which is too tight
+    #define TX_RADIO_LEAD rt_millis(20)
+    if( txdelta > TX_RADIO_LEAD && txdelta >= TX_AIM_GAP - rt_millis(10) ) {
+        LOG(MOD_S2E|DEBUG, "%J - near AIM_GAP edge (%~T), waiting for closer TX time", curr, txdelta);
+        return curr->txtime - TX_RADIO_LEAD;
     }
     // Txtime close enough to make a decision
     // Check channel access
@@ -1137,9 +1149,21 @@ static void s2e_bcntimeout (tmr_t* tmr) {
         return;
     }
 
-    // Next beacon TX time is on upcoming multipl of 128s GPS time which is at least 1s ahead
+    // Next beacon TX time is on upcoming multiple of 128s GPS time
     ustime_t ahead = BEACON_INTVL - gpstime % BEACON_INTVL;
     sL_t gpstxtime = gpstime + ahead;
+
+    // For fuzzy mode: only create beacon job when close to TX time (5 seconds)
+    // This ensures xtime is calculated with current gpsOffset, minimizing drift
+    #define BCN_SCHEDULE_AHEAD rt_seconds(5)
+    if( sys_modePPS == PPS_FUZZY && ahead > BCN_SCHEDULE_AHEAD ) {
+        // Fuzzy mode: defer beacon scheduling until close to TX time
+        // This ensures xtime is calculated with current gpsOffset (continuously updated)
+        LOG(MOD_S2E|DEBUG, "Beacon deferred: %~T until TX, scheduling %~T ahead", ahead, BCN_SCHEDULE_AHEAD);
+        rt_setTimer(tmr, now + ahead - BCN_SCHEDULE_AHEAD);
+        return;
+    }
+
     txjob_t* txjob = txq_reserveJob(&s2ctx->txq);
     if( txjob == NULL ) {
         LOG(MOD_S2E|ERROR, "Out of TX jobs - cannot send beacon");
@@ -1169,7 +1193,7 @@ static void s2e_bcntimeout (tmr_t* tmr) {
         txq_freeJob(&s2ctx->txq, txjob);
 
   nextbcn:
-    // Sleep until next beacon is 800ms ahead
+    // Sleep until next beacon is 800ms ahead (or 5s for fuzzy mode handled above)
     ahead += BEACON_INTVL - rt_millis(800);
     rt_setTimer(tmr, now + ahead);
 }
