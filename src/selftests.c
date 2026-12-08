@@ -46,6 +46,7 @@ static void (*const selftest_fns[])() = {
     selftest_xprintf,
     selftest_fs,
     selftest_s2e,
+    selftest_timesync,
     NULL
 };
 

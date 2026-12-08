@@ -57,6 +57,7 @@ extern int selftest_tcpb ();
 // Macro for tests that return error count
 #define TSTART() int _terrs = 0
 #define TDONE() return _terrs
+extern void selftest_timesync ();
 
 void selftest_fail (const char* expr, const char* file, int line);
 void selftests ();

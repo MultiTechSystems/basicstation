@@ -58,6 +58,10 @@ ustime_t rt_getTime () {
     return (ustime_t)sys_time();
 }
 
+ustime_t rt_getRawTime () {
+    return (ustime_t)sys_rawTime();
+}
+
 ustime_t rt_ustime2utc (ustime_t ustime) {
     return ustime + rt_utcOffset;
 }
