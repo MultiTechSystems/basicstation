@@ -467,6 +467,22 @@ sL_t sys_time () {
 }
 
 
+// CLOCK_MONOTONIC (sys_time) is rate-adjusted by ntpd/chrony: while they slew it runs off the
+// MCU oscillator by up to ~500ppm. CLOCK_MONOTONIC_RAW is not adjusted, so the MCU/SX130X drift
+// measured on it is the drift of the two oscillators only.
+sL_t sys_rawTime () {
+#if defined(CFG_lgwsim)
+    // The simulated SX130X counter runs on sys_time() - see lgwsim.c
+    return sys_time();
+#else
+    struct timespec tp;
+    if( clock_gettime(CLOCK_MONOTONIC_RAW, &tp) == -1 )
+        return sys_time();
+    return tp.tv_sec*(sL_t)1000000 + tp.tv_nsec/1000;
+#endif
+}
+
+
 sL_t sys_utc () {
     struct timespec tp;
     int err = clock_gettime(CLOCK_REALTIME, &tp);
