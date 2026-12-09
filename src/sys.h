@@ -51,6 +51,7 @@ int  sys_random (u1_t* buf, int len);
 void  sys_seed (u1_t* seed, int len);       // sys provides high quality seeds to grow randomness
 #endif
 sL_t  sys_time ();
+sL_t  sys_rawTime ();  // like sys_time but never slewed by NTP - measures MCU oscillator drift
 sL_t  sys_utc  ();  // native UTC time - return 0 if not avail.
 uL_t  sys_eui  ();
 void  sys_usleep(sL_t us);

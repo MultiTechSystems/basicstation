@@ -193,6 +193,7 @@ extern ustime_t rt_utcOffset;
 extern ustime_t rt_utcOffset_ts;
 
 ustime_t rt_getTime ();
+ustime_t rt_getRawTime ();
 ustime_t rt_getUTC ();
 ustime_t rt_ustime2utc (ustime_t ustime);
 struct datetime rt_datetime (ustime_t ustime);

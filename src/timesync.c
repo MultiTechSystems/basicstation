@@ -73,13 +73,20 @@ struct quants {
     int qmin, q50, q80, qmax;
 };
 
+// Two MCU/SX130X drifts are measured per time sync:
+//  - on the raw MCU clock (rawtime): the drift of the two oscillators. Checked against drift_thres:
+//    a large value means the SX130X counter is broken, which may force a restart.
+//  - on the system clock (ustime): includes any NTP slew. Its mean converts MCU timespans
+//    and corrects the UTC offset, since all times handed out are on the system clock.
+// Without raw time stamps both are the system clock drift.
 static struct txunit_stats {
     int excessive_drift_cnt;
     int drift_thres;   // drift threshold (MCU_DRIFT_THRES quantile)
-    int mcu_drifts[N_DRIFTS];
+    int mcu_drifts[N_DRIFTS];   // raw MCU clock vs SX130X
     int mcu_drifts_widx;
 } txunit_stats[MAX_TXUNITS];
-static int         sum_mcu_drifts;    // sum of txunit_stats[0].mcu_drifts
+static int         sys_drifts[N_DRIFTS]; // system clock vs SX130X#0 - same index as txunit_stats[0].mcu_drifts
+static int         sum_mcu_drifts;    // sum of sys_drifts
 
 static int         pps_drifts[N_DRIFTS];
 static int         pps_drifts_widx;
@@ -215,6 +222,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
             // Primary txunit session changed - reset PPS/GPS sync state
             // to avoid comparing xtimes from different sessions
             sum_mcu_drifts = 0;
+            memset(sys_drifts, 0, sizeof(sys_drifts));
             memset(&ppsSync, 0, sizeof(ppsSync));
             ppsOffset = -1;
             gpsOffset = 0;
@@ -237,9 +245,14 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         return TIMESYNC_RADIO_INTV;
     }
     struct txunit_stats* stats = &txunit_stats[txunit];
-    int drift_ppm = encodeDriftPPM( (double)dus/(double)dxc );
-    if( txunit == 0 )
-        sum_mcu_drifts += drift_ppm - stats->mcu_drifts[stats->mcu_drifts_widx];
+    int sys_drift_ppm = encodeDriftPPM( (double)dus/(double)dxc );
+    int drift_ppm = sys_drift_ppm;
+    if( curr->rawtime && last->rawtime )
+        drift_ppm = encodeDriftPPM( (double)(curr->rawtime - last->rawtime)/(double)dxc );
+    if( txunit == 0 ) {
+        sum_mcu_drifts += sys_drift_ppm - sys_drifts[stats->mcu_drifts_widx];
+        sys_drifts[stats->mcu_drifts_widx] = sys_drift_ppm;
+    }
     stats->mcu_drifts[stats->mcu_drifts_widx] = drift_ppm;
     stats->mcu_drifts_widx = (stats->mcu_drifts_widx + 1) % N_DRIFTS;
 
@@ -247,7 +260,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         int thres = log_drift_stats("MCU/SX130X drift stats", stats->mcu_drifts, MCU_DRIFT_THRES, NULL);
         stats->drift_thres = max(MIN_MCU_DRIFT_THRES, min(MAX_MCU_DRIFT_THRES, abs(thres)));
         double mean_ppm = decodePPM( ((double)sum_mcu_drifts) / N_DRIFTS);
-        LOG(MOD_SYN|INFO, "Mean MCU drift vs SX130X#0: %.1fppm",  mean_ppm);
+        LOG(MOD_SYN|INFO, "Mean MCU drift vs SX130X#0: %.1fppm (system clock)",  mean_ppm);
         if( rt_utcOffset_ts != 0 && !ppsSync.pps_xtime) {
             rt_utcOffset -= (curr->ustime - rt_utcOffset_ts) * mean_ppm/PPM;
             rt_utcOffset_ts = curr->ustime;
@@ -257,8 +270,8 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
     if( abs(drift_ppm) > stats->drift_thres ) {
         stats->excessive_drift_cnt += 1;
         if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0 ) {
-            LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (threshold %.1fppm)",
-                txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, stats->drift_thres/fPPM_SCALE);
+            LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (threshold %.1fppm, system clock %.1fppm)",
+                txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, stats->drift_thres/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE);
         }
         if( stats->excessive_drift_cnt >= 2*QUICK_RETRIES )
             stats->drift_thres = MAX_MCU_DRIFT_THRES;  // reset - we might be stuck on a very low value
@@ -489,6 +502,7 @@ void ts_iniTimesync () {
     syncLnsCnt = 0;
     lastReport = 0;
     sum_mcu_drifts = 0;
+    memset(sys_drifts, 0, sizeof(sys_drifts));
     memset(timesyncs, 0, sizeof(timesyncs));
     rt_clrTimer(&syncLnsTmr);
 }

@@ -37,6 +37,8 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/timerfd.h>
+#include <stdint.h>
 
 #include "argp2.h"
 #include "s2conf.h"
@@ -464,6 +466,22 @@ sL_t sys_time () {
     if( err == -1 )
         rt_fatal("clock_gettime(2) failed: %s\n", strerror(errno));      // LCOV_EXCL_LINE
     return tp.tv_sec*(sL_t)1000000 + tp.tv_nsec/1000;
+}
+
+
+// CLOCK_MONOTONIC (sys_time) is rate-adjusted by ntpd/chrony: while they slew it runs off the
+// MCU oscillator by up to ~500ppm. CLOCK_MONOTONIC_RAW is not adjusted, so the MCU/SX130X drift
+// measured on it is the drift of the two oscillators only.
+sL_t sys_rawTime () {
+#if defined(CFG_lgwsim)
+    // The simulated SX130X counter runs on sys_time() - see lgwsim.c
+    return sys_time();
+#else
+    struct timespec tp;
+    if( clock_gettime(CLOCK_MONOTONIC_RAW, &tp) == -1 )
+        return sys_time();
+    return tp.tv_sec*(sL_t)1000000 + tp.tv_nsec/1000;
+#endif
 }
 
 
@@ -1161,6 +1179,49 @@ static void startupDaemon (tmr_t* tmr) {
 }
 
 
+// A set of the system clock (ntpd step, date -s) moves CLOCK_REALTIME but not CLOCK_MONOTONIC,
+// so the UTC offset taken in rt_ini() would keep the old date - in the slaves for good, in the
+// master until the next MuxTime. The kernel cancels a CLOCK_REALTIME timer armed with
+// TFD_TIMER_CANCEL_ON_SET when the clock is set: then take the offset from the system clock again.
+static int armClockSetTimer (int fd) {
+    struct timespec now;
+    if( clock_gettime(CLOCK_REALTIME, &now) == -1 )
+        return -1;
+    struct itimerspec farAhead = { .it_value = { .tv_sec = now.tv_sec + 10*365*24*3600L } };
+    return timerfd_settime(fd, TFD_TIMER_ABSTIME|TFD_TIMER_CANCEL_ON_SET, &farAhead, NULL);
+}
+
+static void onClockSet (aio_t* aio) {
+    uint64_t expirations;
+    ssize_t n = read(aio->fd, &expirations, sizeof(expirations));
+    int err = errno;
+    if( n < 0 && err == EAGAIN )
+        return;
+    if( n < 0 && err == ECANCELED ) {
+        ustime_t oldOffset = rt_utcOffset;
+        rt_ini();
+        LOG(MOD_SYS|INFO, "System clock was set - UTC time moved by %~T", rt_utcOffset - oldOffset);
+    }
+    // Set or (after 10 years) expired: arm again
+    if( (n < 0 && err != ECANCELED) || armClockSetTimer(aio->fd) == -1 ) {
+        LOG(MOD_SYS|ERROR, "System clock watch failed: %s - UTC time no longer follows clock sets",
+            strerror(n < 0 && err != ECANCELED ? err : errno));
+        aio_close(aio);
+    }
+}
+
+static void watchClockSet () {
+    int fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK|TFD_CLOEXEC);
+    if( fd == -1 || armClockSetTimer(fd) == -1 ) {
+        LOG(MOD_SYS|ERROR, "Cannot watch system clock sets: %s - UTC time will not follow them", strerror(errno));
+        if( fd != -1 )
+            close(fd);
+        return;
+    }
+    aio_open(&rt_utcOffset, fd, onClockSet, NULL);
+}
+
+
 int sys_main (int argc, char** argv) {
     // Because we log even before rt_ini()...
     rt_utcOffset = sys_utc() - rt_getTime();
@@ -1360,6 +1421,7 @@ int sys_main (int argc, char** argv) {
     sys_iniLogging(&logfile, !isSlave && !daemon);
     sys_ini();
     rt_ini();
+    watchClockSet();
     ts_iniTimesync();
 
 #if defined(CFG_ral_master_slave)

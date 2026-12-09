@@ -149,11 +149,13 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
 
     sx1301ar_tref_t tref = sx1301ar_init_tref();
     sx1301ar_set_xtal_err(0,tref);
+    ustime_t r0 = rt_getRawTime();
     ustime_t t0 = rt_getTime();
     u4_t xticks = 0;
     if( sx1301ar_get_instcnt(SX1301AR_BOARD_MASTER, &xticks) != 0 )
         goto failed;
     ustime_t t1 = rt_getTime();
+    ustime_t r1 = rt_getRawTime();
     sL_t d = (s4_t)(xticks - *last_xtime);
     if( d < 0 ) {
         LOG(MOD_SYN|CRITICAL,
@@ -163,6 +165,7 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
     }
     timesync->xtime = *last_xtime += d;
     timesync->ustime = (t0+t1)/2;
+    timesync->rawtime = (r0+r1)/2;
     timesync->pps_xtime = 0; // Will be set if pps_en is set and valid PPS observation is available
     if( pps_en && pps_xticks && last_pps_xticks != pps_xticks ) {
         timesync->pps_xtime = timesync->xtime + (s4_t)(pps_xticks - xticks);

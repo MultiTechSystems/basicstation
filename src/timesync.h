@@ -35,6 +35,7 @@ typedef struct timesync {
     ustime_t ustime;
     sL_t     xtime;
     sL_t     pps_xtime;
+    ustime_t rawtime;    // rt_getRawTime() at the same instant as ustime, 0 if unknown
 } timesync_t;
 
 
