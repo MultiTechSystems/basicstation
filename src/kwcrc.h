@@ -248,3 +248,4 @@
 #define J_cups_uri             ((ujcrc_t)(0x594AB0B8))
 #define J_LUT_BASE             ((ujcrc_t)(0x4E5FF50A))
 #define J_capabilities         ((ujcrc_t)(0x1B0F1267))
+#define J_ftime                ((ujcrc_t)(0x45B40915))

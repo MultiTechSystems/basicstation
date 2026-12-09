@@ -246,6 +246,33 @@ static void setDevice (struct sx130xconf* sx130xconf, str_t device) {
     rt_free((void*)dev);
 }
 
+#if defined(CFG_sx1302)
+// "ftime": false | "off" | true | "all_sf" | "high_capacity"
+// Fine timestamps cost room in the SX1302/SX1303 RX buffer, so fewer uplinks are
+// demodulated and reported under heavy traffic. Station does not need them for
+// its own timing (class A/B and beacons use xtime and the PPS latch); they are only
+// forwarded to the LNS as "fts" (TDoA geolocation). Off unless configured.
+static void parse_ftime (ujdec_t* D, struct lgw_conf_ftime_s* ftime) {
+    if( uj_nextValue(D) == UJ_STRING ) {
+        str_t s = uj_str(D);
+        if( strcmp(s, "off") == 0 ) {
+            ftime->enable = false;
+        } else if( strcmp(s, "all_sf") == 0 ) {
+            ftime->enable = true;
+            ftime->mode = LGW_FTIME_MODE_ALL_SF;          // SF5..SF12
+        } else if( strcmp(s, "high_capacity") == 0 ) {
+            ftime->enable = true;
+            ftime->mode = LGW_FTIME_MODE_HIGH_CAPACITY;   // SF5..SF10
+        } else {
+            uj_error(D, "Illegal ftime value: %s (expecting false, true, \"off\", \"all_sf\" or \"high_capacity\")", s);
+        }
+    } else {
+        ftime->enable = uj_bool(D);
+        ftime->mode = LGW_FTIME_MODE_ALL_SF;
+    }
+}
+#endif
+
 
 static void parse_sx130x_conf (ujdec_t* D, struct sx130xconf* sx130xconf) {
     ujcrc_t field;
@@ -267,20 +294,14 @@ static void parse_sx130x_conf (ujdec_t* D, struct sx130xconf* sx130xconf) {
         }
         case J_pps: {
             sx130xconf->pps = uj_bool(D);
-
+            break;
+        }
+        case J_ftime: {
 #if defined(CFG_sx1302)
-            // Set fine stamping on if PPS is enabled in station.conf configuration.
-            if (sx130xconf->pps == true ) {
-                sx130xconf->ftime.enable = true;
-                sx130xconf->ftime.mode = LGW_FTIME_MODE_ALL_SF;  //loragw_hal.h // fine timestamps for SF5 -> SF12
-
-                if(lgw_ftime_setconf(&sx130xconf->ftime) != LGW_HAL_SUCCESS ) {
-                  LOG(MOD_RAL|ERROR, "Set fine timestamp -> lgw_ftime_setconf() failed.");
-                }
-                LOG(MOD_RAL|INFO, "Fine timestamp %s.",sx130xconf->pps == true?"enabled":"disabled")
-            }
+            parse_ftime(D, &sx130xconf->ftime);
+#else
+            uj_skipValue(D);
 #endif
-
             break;
         }
         case J_clksrc: {
@@ -1146,6 +1167,14 @@ int sx130xconf_start (struct sx130xconf* sx130xconf, u4_t cca_region) {
         sx130xconf->boardconf.com_type == LGW_COM_USB ? "usb" : "spi",
         sx130xconf->device, sx130xconf->pps ? "en":"dis"
     );
+
+    LOG(MOD_RAL|INFO, "Fine timestamps: %s",
+        !sx130xconf->ftime.enable ? "off" :
+        sx130xconf->ftime.mode == LGW_FTIME_MODE_HIGH_CAPACITY ? "SF5-SF10 (high_capacity)" : "SF5-SF12 (all_sf)");
+    if( lgw_ftime_setconf(&sx130xconf->ftime) != LGW_HAL_SUCCESS ) {
+        errmsg = "lgw_ftime_setconf";
+        goto fail;
+    }
 
     if (sx130xconf->boardconf.com_type == LGW_COM_SPI) {
         /* Board reset */

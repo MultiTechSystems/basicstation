@@ -260,3 +260,4 @@ LUT-BASE
 # device info
 capabilities
 
+ftime
