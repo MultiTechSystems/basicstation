@@ -40,6 +40,12 @@
 #include "lgw/loragw_sx1302.h"
 #endif
 
+#if defined(CFG_lgwsim1302)
+// MultiTech's SX1303 HAL declares reset_lgw_start() in loragw_hal.h; the upstream sx1302_hal
+// headers used by the simulator builds don't. lgwsim1302.c provides the implementation.
+int reset_lgw_start (void);
+#endif
+
 #define SX130X_RFE_MAX 400000  // Max if offset 400kHz
 
 extern const uint8_t ifmod_config[LGW_IF_CHAIN_NB];
