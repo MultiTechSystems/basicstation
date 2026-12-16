@@ -131,8 +131,14 @@ class ProtobufDecoder:
         raise ValueError("Truncated varint")
     
     def read_svarint(self) -> int:
+        """sint32/sint64 (zigzag)."""
         n = self.read_varint()
         return (n >> 1) ^ -(n & 1)
+
+    def read_int64(self) -> int:
+        """int32/int64: plain varint, negatives as 64-bit two's complement."""
+        n = self.read_varint()
+        return n - (1 << 64) if n >= (1 << 63) else n
     
     def read_fixed64(self) -> int:
         val = struct.unpack('<Q', self.data[self.pos:self.pos+8])[0]
@@ -183,10 +189,15 @@ class ProtobufEncoder:
         self.data.append(value)
     
     def write_svarint(self, value: int):
+        """sint32/sint64 (zigzag)."""
         if value >= 0:
             self.write_varint(value << 1)
         else:
             self.write_varint(((-value) << 1) - 1)
+
+    def write_int64(self, value: int):
+        """int32/int64: plain varint, negatives as 64-bit two's complement."""
+        self.write_varint(value & 0xFFFFFFFFFFFFFFFF)
     
     def write_fixed64(self, value: int):
         self.data.extend(struct.pack('<Q', value))
@@ -209,7 +220,7 @@ class ProtobufEncoder:
         submsg.write_tag(DNMSG_DC, WT_VARINT)
         submsg.write_varint(dclass)
         submsg.write_tag(DNMSG_DIID, WT_VARINT)
-        submsg.write_svarint(diid)
+        submsg.write_int64(diid)
         submsg.write_tag(DNMSG_PDU, WT_LENDELIM)
         submsg.write_bytes(pdu)
         submsg.write_tag(DNMSG_RXDELAY, WT_VARINT)
@@ -223,9 +234,9 @@ class ProtobufEncoder:
         submsg.write_tag(DNMSG_RX2FREQ, WT_VARINT)
         submsg.write_varint(rx2freq)
         submsg.write_tag(DNMSG_XTIME, WT_VARINT)
-        submsg.write_svarint(xtime)
+        submsg.write_int64(xtime)
         submsg.write_tag(DNMSG_RCTX, WT_VARINT)
-        submsg.write_svarint(rctx)
+        submsg.write_int64(rctx)
         submsg.write_tag(DNMSG_MUXTIME, WT_FIXED64)
         submsg.write_double(muxtime)
         
@@ -238,7 +249,7 @@ class ProtobufEncoder:
     def encode_timesync_response(self, gpstime, txtime):
         submsg = ProtobufEncoder()
         submsg.write_tag(TSYNC_GPSTIME, WT_VARINT)
-        submsg.write_svarint(gpstime)
+        submsg.write_int64(gpstime)
         submsg.write_tag(TSYNC_TXTIME, WT_FIXED64)
         submsg.write_double(txtime)
         
@@ -291,7 +302,7 @@ def decode_updf(payload: bytes) -> dict:
         elif field == UPDF_FCNT:
             result['FCnt'] = dec.read_varint()
         elif field == UPDF_FPORT:
-            result['FPort'] = dec.read_svarint()
+            result['FPort'] = dec.read_int64()
         elif field == UPDF_UPINFO:
             result['upinfo'] = decode_radio_metadata(dec.read_bytes())
         else:
@@ -323,7 +334,7 @@ def decode_dntxed(payload: bytes) -> dict:
         field = tag >> 3
         wt = tag & 7
         if field == DNTXED_DIID:
-            result['diid'] = dec.read_svarint()
+            result['diid'] = dec.read_int64()
         elif field == DNTXED_DEVEUI:
             result['DevEui'] = dec.read_fixed64()
         else:
@@ -353,7 +364,7 @@ def decode_radio_metadata(payload: bytes) -> dict:
         field = tag >> 3
         wt = tag & 7
         if field == RM_XTIME:
-            result['xtime'] = dec.read_svarint()
+            result['xtime'] = dec.read_int64()
         elif field == RM_FREQ:
             result['Freq'] = dec.read_varint()
         elif field == RM_DR:
@@ -433,6 +444,9 @@ class TestMuxs(tu.Muxs):
 
     def get_router_config(self):
         config = dict(tu.router_config_EU863_6ch)
+        # This test checks the protobuf path, not EU868 duty cycle. With DC on, RX1 and
+        # the 10% RX2 band fill up and some downlinks are dropped ("no DC in band").
+        config['nodc'] = True
         # Enable protobuf if station supports it
         if 'lbs-dp' in self.station_capabilities:
             config['protocol_format'] = 'protobuf'
@@ -460,7 +474,7 @@ class TestMuxs(tu.Muxs):
     async def handle_updf(self, ws, msg):
         """Handle uplink - should be received as protobuf."""
         self.updf_count += 1
-        fcnt = msg.get('FCnt', -1)
+        fcnt = msg.get('FCnt', 0)   # proto3 omits zero values
         fport = msg.get('FPort', -1)
         upinfo = msg.get('upinfo', {})
         xtime = upinfo.get('xtime', 0)
@@ -470,7 +484,7 @@ class TestMuxs(tu.Muxs):
         
         if fport == 99:
             # Termination signal
-            if self.updf_count >= 5 and self.dntxed_count >= 3:
+            if self.updf_count >= 5 and self.dntxed_count >= 4:
                 logger.info('Test completed successfully!')
                 self.test_passed = True
                 await self.testDone(0)
