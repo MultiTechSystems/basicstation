@@ -2783,8 +2783,11 @@ int s2e_onBinary (s2ctx_t* s2ctx, u1_t* data, ujoff_t datalen) {
         return s2e_handleProtobufMsg(s2ctx, data, datalen);
     }
 #endif
-    LOG(MOD_S2E|ERROR, "Ignoring rmtsh binary data (%d bytes)", datalen);
-    return 0;
+    // No rmtsh in this build and not a negotiated protobuf message: drop the frame but keep the
+    // connection - an LNS may send binary frames (e.g. protobuf timesync) to a JSON station.
+    // Returning 0 here would make tc.c close the muxs connection on every such frame.
+    LOG(MOD_S2E|WARNING, "Ignoring binary data (%d bytes)", datalen);
+    return 1;
 }
 #endif
 
