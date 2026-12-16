@@ -156,23 +156,23 @@ Enable in `station.conf`:
 
 ### How It Works
 
-1. **GPS time derivation**: GPS time is derived from the standard `MuxTime` field in `router_config`:
-   ```
-   gpstime = (MuxTime - 315964800 + 18) × 10⁶
-   ```
-   Where 315964800 is the GPS epoch (Jan 6, 1980) and 18 is leap seconds.
+1. **MuxTime starts the sync**: When `router_config` carries `MuxTime`, station sets `ppsOffset=0` and starts sending timesync requests to the LNS (`ts_initServerTime`). The GPS time derived from `MuxTime` in `s2e.c` is passed in but not used: `gpsOffset` is not set from `MuxTime`.
 
-2. **Deferred beacon scheduling**: Beacon jobs are created only 5 seconds before TX (not minutes ahead), ensuring `xtime` is calculated with the current `gpsOffset`.
+2. **Round-trip timesync with the LNS**: Station sends `{"msgtype":"timesync","txtime":...}` (protobuf `MSG_TIMESYNC` in NS-GW mode) every 71 ms (`TIMESYNC_LNS_RETRY`), up to 10 per volley (`TIMESYNC_LNS_BURST`), then pauses 5 s (`TIMESYNC_LNS_PAUSE`). It applies the first reply whose round trip is under 2 s. It maps the concentrator `xtime` at the midpoint of the round trip to the LNS `gpstime` (`ts_processTimesyncLns` → `ts_setTimesyncLns`), which sets both `gpsOffset` and the reference point for GPS time conversions. If the reply arrives before the first MCU/SX130X sync (common: the concentrator takes a few seconds to start), it is stored with the time of its round-trip midpoint. On that sync, the stored `gpstime` is advanced by the time elapsed since then and applied.
 
-3. **Continuous gpsOffset updates**: The `gpsOffset` is updated from periodic LNS timesync messages to track NTP drift.
+3. **Periodic refresh**: Once `gpsOffset` is set, the burst stops. GPS time conversions only accept the sync point for `PPS_VALID_INTV` (10 min), and fuzzy mode has no PPS to renew it. So when the last sync is older than `TIMESYNC_FUZZY_REFRESH` (default 5 min), station sends one timesync request every `TIMESYNC_LNS_PAUSE` (5 s) until a reply is applied. The timer checks every 5 s, so a refresh starts up to 5 s late. A refresh at or above `PPS_VALID_INTV` falls back to half of it. Set it in `station_conf`, e.g. `"TIMESYNC_FUZZY_REFRESH": "2m"`. A timesync the LNS sends on its own with `xtime` and `gpstime` (`ts_setTimesyncLns`, e.g. ChirpStack Gateway Bridge `timesync_interval`) also renews the sync point and postpones the next refresh.
 
-4. **TIMESTAMPED TX mode**: Beacons use `TIMESTAMPED` mode (internal counter) instead of `ON_GPS` mode.
+4. **Reconnects restart the sync**: On every reconnect, `router_config` resets the sync (`ts_iniTimesync`) and steps 1–2 run again.
+
+5. **Deferred beacon scheduling**: Beacon jobs are created only 5 seconds before TX (not minutes ahead), so `xtime` is calculated with the latest `gpsOffset`.
+
+6. **TIMESTAMPED TX mode**: Beacons use `TIMESTAMPED` mode (internal counter) instead of `ON_GPS` mode.
 
 ### Requirements
 
-- NTP-synchronized gateway (±100ms accuracy recommended)
-- LNS that sends `MuxTime` in `router_config` (standard for TTS, TTN, ChirpStack)
-- No server-side patches required
+- LNS that sends `MuxTime` in `router_config` (standard for TTS, TTN, ChirpStack) and answers timesync requests
+- LNS clock synchronized to GPS/UTC time. The gateway's own NTP time is not used to derive GPS time.
+- No server-side patches or periodic LNS timesync required
 
 ### Supported Features
 
@@ -185,29 +185,38 @@ Enable in `station.conf`:
 
 ### Limitations
 
-- Timing accuracy depends on NTP sync quality (~100-200ms typical)
+- Accuracy is set by the timesync round trip. Station assumes the LNS stamped `gpstime` at the midpoint, so an asymmetric path is off by up to half the round trip (tens to hundreds of ms on cellular).
+- Between syncs (5 min by default), error grows with the SX130X crystal drift.
+- Each refresh is one timesync exchange: about 300–400 B on the backhaul with TLS, ~3 MB a month at the 5 min default.
 - Not suitable for multi-gateway Class B deployments requiring GPS-level sync
-- Beacon timing may drift slightly between NTP updates
+- Round trips of 2 s or more are rejected. Station then keeps sending volleys of 10 requests every ~5.6 s until one succeeds, which costs backhaul data on slow links.
 
 ### Troubleshooting
 
 **Logs to look for:**
 
 ```
-[SYN:INFO] Fuzzy mode: initialized ppsOffset=0 from MuxTime (gpstime=...)
-[SYN:INFO] Fuzzy mode: established gpsOffset from MuxTime
+[SYN:INFO] Fuzzy mode: initialized ppsOffset=0, waiting for timesync to establish gpsOffset
+[SYN:DEBU] Timesync #N sent to server
+[SYN:DEBU] Timesync #N sent to server (fuzzy refresh)
+[SYN:INFO] Timesync with LNS - fuzzy PPS: tx/rx=0x...0x... xtime=0x... gpsOffset=0x...
+[SYN:INFO] Server time sync: xtime=0x... gpstime=0x... ppsOffset=... gpsOffset=0x...
+[SYN:INFO] Fuzzy mode: established gpsOffset from timesync on first MCU sync
 [S2E:DEBU] Beacon deferred: ...s until TX, scheduling 5s ahead
-[S00:INFO] Beacon using TIMESTAMPED mode (no PPS)
+[RAL:INFO] Beacon using TIMESTAMPED mode (no PPS)
 ```
+
+The `first MCU sync` line appears only when the LNS reply arrives before the first MCU/SX130X sync.
 
 **Common issues:**
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| "Cannot convert GPS time" | MuxTime not received | Check LNS connection |
-| Beacon TX failures | gpsOffset not established | Wait for timesync |
-| Device not receiving beacons | NTP drift too large | Improve NTP sync |
+| "Cannot convert GPS time - missing GPS time sync" | No timesync reply applied yet, or no `MuxTime` in `router_config` so sync never started | Check LNS connection and that it answers timesync |
+| "last PPS sync to old" / "too old" | No timesync reply applied for 10 min: the LNS isn't answering, or every round trip is ≥ 2 s | Check LNS connection and backhaul latency |
+| `Timesync #N sent` keeps climbing | Round trip ≥ 2 s, replies rejected | Check backhaul latency |
+| Device not receiving beacons | Sync expired, or round-trip asymmetry too large | Check the rows above |
 
 ### Feature Flag
 
-**`pps-fuzzy`** - Indicates station supports NTP-only Class B via fuzzy PPS mode.
+`pps-fuzzy` is not currently advertised: `startupMaster2` in `sys_linux.c` adds no fuzzy-mode flag via `rt_addFeature`. The LNS can't detect fuzzy mode from the `features` field.

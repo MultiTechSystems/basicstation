@@ -98,7 +98,8 @@ static int         pps_drifts_thres; // drift threshold (PPS_DRIFT_THRES quantil
 static u4_t        no_pps_thres;     // when to issue next error
 static ustime_t    ppsOffset;        // denotes where the PPS occurs on ustime_t, -1: unknown, otherwise 0..1e6-1
 static sL_t        gpsOffset;        // add to go from gpstime to xtime
-static sL_t        pendingServerGpstime;  // gpstime from MuxTime waiting for MCU sync
+static sL_t        pendingServerGpstime;  // fuzzy: LNS gpstime received before the first MCU/SX130X sync
+static ustime_t    pendingServerUstime;   // fuzzy: ustime of that reply's round-trip midpoint
 static int         syncLnsCnt;       // count timesync tries with LNS, 0=not trying
 static tmr_t       syncLnsTmr;       // sync with server time
 static ustime_t    lastReport;       // report time sync status regularly
@@ -217,13 +218,18 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
     if( last->ustime == 0 ) {
         // Very first call - just setup last
         *last = *curr;
-        // Apply pending gpstime from MuxTime if we have one (fuzzy mode)
+        // In fuzzy mode, pendingServerGpstime is set by ts_processTimesyncLns when the LNS reply
+        // arrived before the first MCU sync - often seconds before, since the concentrator is
+        // still starting. Advance that gpstime by the time elapsed since the reply's round-trip
+        // midpoint (pendingServerUstime) so it matches the current xtime. The midpoint itself
+        // can't be expressed in xtime: it may predate the concentrator counter.
         if( txunit == 0 && pendingServerGpstime && !gpsOffset && sys_modePPS == PPS_FUZZY ) {
             ustime_t now = rt_getTime();
             sL_t xtime = curr->xtime + (now - curr->ustime);
-            ts_setTimesyncLns(xtime, pendingServerGpstime);
+            sL_t gpstime = pendingServerGpstime + (now - pendingServerUstime);
+            ts_setTimesyncLns(xtime, gpstime);
             pendingServerGpstime = 0;
-            LOG(MOD_SYN|INFO, "Fuzzy mode: established gpsOffset from MuxTime on first MCU sync");
+            LOG(MOD_SYN|INFO, "Fuzzy mode: established gpsOffset from timesync on first MCU sync");
         }
         return TIMESYNC_RADIO_INTV;
     }
@@ -508,6 +514,7 @@ void ts_iniTimesync () {
     ppsOffset = -1;
     gpsOffset = 0;
     pendingServerGpstime = 0;
+    pendingServerUstime = 0;
     no_pps_thres = NO_PPS_ALARM_INI;
     memset(&ppsSync, 0, sizeof(ppsSync));   // no PPS ever seen
     memset(&txunit_stats, 0, sizeof(txunit_stats));
@@ -549,8 +556,16 @@ void ts_iniTimesync () {
 // Repeat this as long as we haven't found a solution.
 static void onTimesyncLns (tmr_t* tmr) {
     timesyncReport(0);
-    if( TC == NULL || ppsOffset < 0 || gpsOffset ) {
-        // not connected || no SX130X/PPS sync yet || we have a sync to GPS epoch
+    // Fuzzy PPS: the LNS round trip is the only time reference and conversions reject it
+    // after PPS_VALID_INTV - refresh it before then, one request per pause until a reply lands.
+    // A timesync pushed by the LNS (xtime+gpstime) also refreshes ppsSync and defers this.
+    int refresh = 0;
+    if( sys_modePPS == PPS_FUZZY && gpsOffset && ppsSync.ustime ) {
+        ustime_t intv = TIMESYNC_FUZZY_REFRESH < PPS_VALID_INTV ? TIMESYNC_FUZZY_REFRESH : PPS_VALID_INTV/2;
+        refresh = rt_getTime() - ppsSync.ustime > intv;
+    }
+    if( TC == NULL || ppsOffset < 0 || (gpsOffset && !refresh) ) {
+        // not connected || no SX130X/PPS sync yet || we have a (fresh) sync to GPS epoch
         rt_setTimer(tmr, rt_micros_ahead(TIMESYNC_LNS_PAUSE));
         return;
     }
@@ -586,43 +601,29 @@ static void onTimesyncLns (tmr_t* tmr) {
         uj_encClose(&sendbuf, '}');
         (*s2ctx->sendText)(s2ctx, &sendbuf);
     }
-    ustime_t delay = syncLnsCnt % TIMESYNC_LNS_BURST ? TIMESYNC_LNS_RETRY : TIMESYNC_LNS_PAUSE;
+    ustime_t delay = refresh || syncLnsCnt % TIMESYNC_LNS_BURST == 0 ? TIMESYNC_LNS_PAUSE : TIMESYNC_LNS_RETRY;
     syncLnsCnt += 1;
     rt_setTimer(tmr, rt_micros_ahead(delay));
-    LOG(MOD_SYN|DEBUG, "Timesync #%d sent to server", syncLnsCnt);
+    LOG(MOD_SYN|DEBUG, "Timesync #%d sent to server%s", syncLnsCnt, refresh ? " (fuzzy refresh)" : "");
 }
 
 
-// Initialize time sync from MuxTime in router_config (for NTP/fuzzy mode)
-// GPS time is derived from MuxTime: gpstime = (muxtime - GPS_EPOCH + LEAP_SECONDS) * 1e6
-// This enables immediate gpsOffset establishment without waiting for uplinks.
+// Initialize time sync for fuzzy PPS mode from router_config
+// Only initializes ppsOffset to enable timesync - does NOT set gpsOffset
+// gpsOffset will be set by ts_processTimesyncLns with proper RTT compensation
 void ts_initServerTime (sL_t gpstime, double muxtime) {
     if( sys_modePPS != PPS_FUZZY ) {
         LOG(MOD_SYN|DEBUG, "Fuzzy init ignored - not in fuzzy PPS mode");
         return;
     }
-    if( gpstime == 0 ) {
-        LOG(MOD_SYN|WARNING, "Fuzzy init: gpstime=0 - cannot initialize");
-        return;
-    }
     // Initialize ppsOffset to 0 for fuzzy mode - this enables ts_processTimesyncLns
+    // Do NOT set gpsOffset here - let timesync with RTT compensation set it
     if( ppsOffset < 0 ) {
         ppsOffset = 0;
         syncLnsCnt = 1;
         wsBufFull = 0;
         rt_yieldTo(&syncLnsTmr, onTimesyncLns);
-        LOG(MOD_SYN|INFO, "Fuzzy mode: initialized ppsOffset=0 from MuxTime (gpstime=%ld)", gpstime);
-    }
-    // If we have xtime sync already, set gpsOffset and ppsSync directly
-    if( timesyncs[0].xtime != 0 && !gpsOffset ) {
-        ustime_t now = rt_getTime();
-        sL_t xtime = timesyncs[0].xtime + (now - timesyncs[0].ustime);
-        ts_setTimesyncLns(xtime, gpstime);
-        LOG(MOD_SYN|INFO, "Fuzzy mode: established gpsOffset from MuxTime");
-    } else if( !gpsOffset ) {
-        // Store gpstime for later use when MCU sync arrives
-        pendingServerGpstime = gpstime;
-        LOG(MOD_SYN|INFO, "Fuzzy mode: stored gpstime=%ld from MuxTime (waiting for MCU sync)", gpstime);
+        LOG(MOD_SYN|INFO, "Fuzzy mode: initialized ppsOffset=0, waiting for timesync to establish gpsOffset");
     }
 }
 
@@ -657,6 +658,7 @@ void ts_processTimesyncLns (ustime_t txtime, ustime_t rxtime, sL_t gpstime) {
             // Radio hasn't synced yet - store gpstime for later
             if( !pendingServerGpstime ) {
                 pendingServerGpstime = gpstime;
+                pendingServerUstime = (txtime + rxtime)/2;
                 LOG(MOD_SYN|DEBUG, "Fuzzy timesync: waiting for MCU sync (stored gpstime=%ld)", gpstime);
             }
             return;
