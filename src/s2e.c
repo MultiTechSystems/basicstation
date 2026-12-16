@@ -683,9 +683,12 @@ static void check_dnfreq (s2ctx_t* s2ctx, ujdec_t* ujd, u4_t* pfreq, u1_t* pchnl
     *pchnl = ch;
 }
 
+// Validate a downlink DR (RX1DR/RX2DR/DR in dnmsg/dnsched). With RP002-1.0.5 asymmetric tables
+// (DRs_up/DRs_dn) the legacy dr_defs[] is empty, so check against the downlink table.
 static void check_dr (s2ctx_t* s2ctx, ujdec_t* ujd, u1_t* pdr) {
     sL_t dr = uj_int(ujd);
-    if( dr < 0 || dr >= DR_CNT || s2ctx->dr_defs[dr] == RPS_ILLEGAL )
+    rps_t rps = dr < 0 || dr >= DR_CNT ? RPS_ILLEGAL : s2e_dr2rps_dn(s2ctx, (u1_t)dr);
+    if( rps == RPS_ILLEGAL || rps == RPS_LRFHSS )
         uj_error(ujd, "Illegal datarate value: %d for region %s", dr, s2ctx->region_s);
     *pdr = dr;
 }
