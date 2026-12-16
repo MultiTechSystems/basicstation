@@ -56,7 +56,10 @@ class TestMuxs(tu.Muxs):
     async def testDone(self, status, msg=''):
         global station
         if station:
-            station.terminate()
+            try:
+                station.terminate()
+            except ProcessLookupError:
+                pass    # station already exited - still report the result below
             await station.wait()
             station = None
         if status:
