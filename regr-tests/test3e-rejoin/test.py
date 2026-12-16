@@ -67,6 +67,7 @@ class TestLgwSimServer(su.LgwSimServer):
     ])
 
     async def on_connected(self, lgwsim:su.LgwSim) -> None:
+        self.lgwsim = lgwsim
         self.task = asyncio.ensure_future(self.send_frames())
 
     async def on_close(self):
@@ -79,14 +80,14 @@ class TestLgwSimServer(su.LgwSimServer):
             # Send rejoin first
             if not self.rejoin_sent:
                 logger.debug('LGWSIM - Sending REJOIN')
-                await self.send_rx(rps=(7,125), freq=869.525, frame=self.REJOIN_FRAME)
+                await self.lgwsim.send_rx(rps=(7,125), freq=869.525, frame=self.REJOIN_FRAME)
                 self.rejoin_sent = True
                 await asyncio.sleep(2.0)
 
             # Send join request
             if not self.jreq_sent:
                 logger.debug('LGWSIM - Sending JREQ')
-                await self.send_rx(rps=(7,125), freq=869.525, frame=self.JREQ_FRAME)
+                await self.lgwsim.send_rx(rps=(7,125), freq=869.525, frame=self.JREQ_FRAME)
                 self.jreq_sent = True
                 await asyncio.sleep(2.0)
 
@@ -130,7 +131,7 @@ class TestMuxs(tu.Muxs):
         logger.debug('JREQ: MHdr=%r DevNonce=%r', msg.get('MHdr'), msg.get('DevNonce'))
         if msg.get('MHdr') != 0:
             await self.testDone(7)
-        if msg.get('DevNonce') != 16464:  # 0x3040
+        if msg.get('DevNonce') != 0x4030:  # bytes 0x30,0x40 read little-endian
             await self.testDone(8)
         self.jreq_seen = True
         logger.info('JREQ validated')

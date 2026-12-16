@@ -24,6 +24,10 @@
 # OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-DESCRIPTION := LBT channel configuration test
+all:
+	./test.sh
 
-include ../testbase.mk
+clean:
+	rm -f $$(cat .gitignore)
+
+.PHONY: all clean
