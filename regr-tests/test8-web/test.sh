@@ -70,12 +70,30 @@ rm web/toobig.gz
 
 echo "---- Testing Broken HTTP Requests"
 
+# Send stdin to station's web port, half-close, print the reply until station closes.
+# Same as OpenBSD 'nc -N', which netcat-traditional and other netcats don't have.
+NCSEND='
+import socket, sys
+s = socket.create_connection(("127.0.0.1", 8080), timeout=5)
+s.sendall(sys.stdin.buffer.read())
+s.shutdown(socket.SHUT_WR)
+try:
+    while True:
+        d = s.recv(4096)
+        if not d:
+            break
+        sys.stdout.buffer.write(d)
+except socket.timeout:
+    pass
+'
+export NCSEND
+
 function ncit () {
     # $1 -> allow empty responses
     # $2 -> reqlist entry
     local REQ="${2%%~*}"
     local REF="${2##*~}"
-    local resp="`printf "$REQ" | nc -N 127.0.0.1 8080`"
+    local resp="`printf "$REQ" | python -c "$NCSEND"`"
     if [ "$REF" == "DONTCARE" ]; then
         return 0
     fi
