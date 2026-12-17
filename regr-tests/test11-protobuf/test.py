@@ -592,19 +592,9 @@ async def test_start():
     await sim.start_server()
 
     logger.info('Starting station...')
-    # Find station binary - check build directory
-    station_bin = os.path.join(os.path.dirname(__file__), 
-                               '../../build-linux-testsim/bin/station')
-    if not os.path.exists(station_bin):
-        # Try testsim1302
-        station_bin = os.path.join(os.path.dirname(__file__), 
-                                   '../../build-linux-testsim1302/bin/station')
-    if not os.path.exists(station_bin):
-        logger.error('Station binary not found! Build with: make platform=linux variant=testsim')
-        await muxs.testDone(1)
-        return
-    
-    station_args = [station_bin, '-p', '--temp', '.']
+    # Use the station of the variant under test: testlib.sh puts
+    # build-linux-$TEST_VARIANT/bin first in PATH, as for the other tests
+    station_args = ['station', '-p', '--temp', '.']
     station = await subprocess.create_subprocess_exec(*station_args)
     
     # Timeout after 30 seconds
