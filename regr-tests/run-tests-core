@@ -3,12 +3,13 @@
 # --- Revised 3-Clause BSD License ---
 # Copyright Semtech Corporation 2022. All rights reserved.
 #
-# Core/Infrastructure tests: selftests, filesystem, respawn
+# Core/Infrastructure tests: selftests, filesystem, respawn, protobuf, duty cycle
 # These tests verify basic station functionality
+# (duty cycle tests are also in run-tests-dc; they run here to keep the CI job count down)
 
 . $(dirname $0)/run-tests-common
 
-TESTS="test1-selftests test2-fs test7-respawn"
+TESTS="test1-selftests test2-fs test7-respawn test11-protobuf test9a-dc-eu868 test9b-dc-as923 test9c-dc-kr920"
 CATEGORY="core"
 
 run_tests "$@"

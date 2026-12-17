@@ -1,2 +1,7 @@
 all:
-	@echo "Run test.sh"
+	./test.sh
+
+clean:
+	rm -f $$(cat .gitignore)
+
+.PHONY: all clean

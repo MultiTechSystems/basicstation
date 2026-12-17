@@ -4,11 +4,12 @@
 # Copyright Semtech Corporation 2022. All rights reserved.
 #
 # Uplink/Downlink tests
-# These tests verify packet transmission and reception, CCA, beacons
+# These tests verify packet transmission and reception, CCA, LBT, beacons, rejoin,
+# PDU-only mode and region compatibility (DR0-5, SX1301-compatible plans)
 
 . $(dirname $0)/run-tests-common
 
-TESTS="test3b-dnC test3b-dnC_2ant test3b-rx2_2ant test3c-cca test3d-bcns"
+TESTS="test3b-dnC test3b-dnC_2ant test3b-rx2_2ant test3c-cca test3d-bcns test3d-lbtconf test3e-rejoin test3f-pdu-only test6h-as923-compat test6i-kr920-compat test6j-in865-compat test6k-us915-compat test6l-au915-compat test6m-as923-variants"
 CATEGORY="updn"
 
 run_tests "$@"

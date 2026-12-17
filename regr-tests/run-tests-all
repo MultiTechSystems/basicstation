@@ -13,7 +13,7 @@ X=$(echo -e "\033[0m")
 
 cd $(dirname $0)
 
-CATEGORIES="core tls-cups updn pps"
+CATEGORIES="core tls-cups updn pps sx1302"
 ARGS="$@"
 TOTAL_FAILS=0
 

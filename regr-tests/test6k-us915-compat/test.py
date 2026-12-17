@@ -119,7 +119,7 @@ class TestMuxs(tu.Muxs):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Use US915 RP2 1.0.5 SX1301 config (backward compatible)
-        self.router_config = tu.router_config_US915_8ch_RP2_sx1301
+        self.router_config = tu.router_config_US902_8ch_RP2_sx1301
 
     async def handle_connection(self, ws):
         if self.sim_server:

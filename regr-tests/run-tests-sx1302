@@ -1,0 +1,15 @@
+#!/bin/bash
+
+# --- Revised 3-Clause BSD License ---
+# Copyright Semtech Corporation 2022. All rights reserved.
+#
+# SX1302/SX1303-only tests: SF5/SF6 (RP002-1.0.5), GPS/PPS recovery
+# These tests skip themselves on testsim/testms, so they need an SX1302 variant
+
+. $(dirname $0)/run-tests-common
+
+DEFAULT_VARIANTS="testsim1302 testms1302"
+TESTS="test6a-sf5sf6 test6c-au915-sf5sf6 test6d-eu868-sf5sf6 test6e-as923-sf5sf6 test6f-kr920-sf5sf6 test6g-in865-sf5sf6 test2-pps-recovery"
+CATEGORY="sx1302"
+
+run_tests "$@"
