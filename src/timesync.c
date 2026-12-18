@@ -62,6 +62,18 @@ int sx1302_gps_enable(int enable);
 #define fPPM_SCALE           10.0  //   -double-
 #define MIN_MCU_DRIFT_THRES         2*iPPM_SCALE   // deviation in deci ppm
 #define MAX_MCU_DRIFT_THRES   _MAX_DT*iPPM_SCALE   // deviation in deci ppm
+// A MCU/SX130X drift sample is excessive if it is more than MAX_MCU_DRIFT_THRES off nominal, or
+// if it deviates from the median of the last N_DRIFTS samples by more than DRIFT_DEV_PCT % of
+// their q90 deviation from that median (at least MIN_DRIFT_DEV) - see drift_limit().
+// Before, a sample was excessive above drift_thres, the q90 of |drift|: ~10% of a healthy gateway's
+// samples exceed that by construction, and on MTCAP3 (timing noise p90 ~40-60us per sync) it ended
+// in "Repeated excessive clock drifts" warnings ~3-6 times an hour. A real change of the drift,
+// e.g. with temperature, also ran into 6 retries until drift_thres was reset. Replaying recorded
+// MTCAP3 syncs in the simulator (regr-tests/test2-sync-noise, profileexport.py): no warnings, and
+// a drift step within MAX_MCU_DRIFT_THRES is followed after 1-2 samples; a drift beyond it still
+// ends in the forced reset.
+#define DRIFT_DEV_PCT         150
+#define MIN_DRIFT_DEV         (10*iPPM_SCALE)  // deci ppm
 #define MAX_PPS_ERROR         1000  // deviation in micros
 #define MAX_PPS_OFFSET_CHANGE  50  // update if more than this
 #define NO_PPS_RESET_THRES     90  // seconds - reset GPS if PPS lost this long
@@ -95,6 +107,8 @@ static struct txunit_stats {
     int drift_thres;   // drift threshold (MCU_DRIFT_THRES quantile)
     int mcu_drifts[N_DRIFTS];   // raw MCU clock vs SX130X
     int mcu_drifts_widx;
+    int mcu_drifts_full;        // mcu_drifts filled at least once since the session started
+    timesync_t prev_excessive;  // last sample rejected as excessive drift (see ts_updateTimesync)
 } txunit_stats[MAX_TXUNITS];
 static int         sys_drifts[N_DRIFTS]; // system clock vs SX130X#0 - same index as txunit_stats[0].mcu_drifts
 static int         sum_mcu_drifts;    // sum of sys_drifts
@@ -112,6 +126,7 @@ static tmr_t       syncLnsTmr;       // sync with server time
 static ustime_t    lastReport;       // report time sync status regularly
 static timesync_t  timesyncs[MAX_TXUNITS];
 static timesync_t  ppsSync;          // last good PPS sync
+static sL_t        ppsSeen_xtime;    // last PPS seen in a sync dropped for quality (only for the no-PPS alarm)
 static s1_t        syncWobble;
 static u1_t        wsBufFull;
 static int         syncQual[N_SYNC_QUAL];
@@ -164,6 +179,11 @@ static double decodePPM (double scaled_ppm) {
     return scaled_ppm / fPPM_SCALE;
 }
 
+static int cmp_int (const void* a, const void* b) {
+    int x = *(const int*)a, y = *(const int*)b;
+    return (x > y) - (x < y);
+}
+
 static int cmp_abs_int (const void* a, const void* b) {
     return abs(*(int*)a) - abs(*(int*)b);
 }
@@ -199,6 +219,29 @@ ustime_t ts_normalizeTimespanMCU (ustime_t timespan) {
     return (ustime_t)round( timespan / (1.0 + sum_mcu_drifts / (PPM*iPPM_SCALE) / N_DRIFTS) );
 }
 
+// Limits of the excessive drift check (deci ppm): the median of the last N_DRIFTS samples and the
+// deviation from it a sample may have. Until the window is filled only MAX_MCU_DRIFT_THRES applies.
+// The window includes excessive samples: after a real change of the drift the median follows and
+// two new samples widen the q90 deviation to their size, so the next ones pass.
+static void drift_limit (const struct txunit_stats* stats, int* med, int* dev) {
+    *med = 0;
+    *dev = MAX_MCU_DRIFT_THRES;
+    if( !stats->mcu_drifts_full )
+        return;
+    int srt[N_DRIFTS];
+    memcpy(srt, stats->mcu_drifts, sizeof(srt));
+    qsort(srt, N_DRIFTS, sizeof(srt[0]), cmp_int);
+    *med = (srt[(N_DRIFTS-1)/2] + srt[N_DRIFTS/2]) / 2;
+    for( int i=0; i<N_DRIFTS; i++ )
+        srt[i] = abs(stats->mcu_drifts[i] - *med);
+    qsort(srt, N_DRIFTS, sizeof(srt[0]), cmp_int);
+    *dev = max(MIN_DRIFT_DEV, srt[(N_DRIFTS*90+50)/100] * DRIFT_DEV_PCT / 100);
+}
+
+static int drift_excessive (int drift, int med, int dev) {
+    return abs(drift) > MAX_MCU_DRIFT_THRES || abs(drift - med) > dev;
+}
+
 ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
 #if defined(CFG_sx1302) || defined(CFG_gps_recovery)
     static sL_t last_pps_reset = 0;
@@ -218,6 +261,19 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
     }
     if( abs(quality) > syncQual_thres ) {
         LOG(MOD_SYN|VERBOSE, "Time sync rejected: quality=%d threshold=%d", quality, syncQual_thres);
+        // A slow read only spoils the MCU side of the sync (ustime). The PPS latch and the counter
+        // are both SX130X values, so a fresh PPS latch here still shows that PPS is alive. On a slow
+        // CPU (MTCDT) the cutoff can sit just above the median and drop syncs for >10s in a row,
+        // which raised "No PPS pulse" while PPS was fine. Only the no-PPS alarm uses this:
+        // ppsSync, ppsOffset and the UTC correction need ustime and wait for an accepted sync.
+        if( txunit == 0 && ppsSync.pps_xtime && curr->pps_xtime
+            && ral_xtime2sess(curr->xtime) == ral_xtime2sess(ppsSync.pps_xtime)
+            && curr->pps_xtime > ppsSync.pps_xtime
+            && curr->xtime - curr->pps_xtime <= PPM+TX_MIN_GAP ) {
+            sL_t err = (curr->pps_xtime - ppsSync.pps_xtime) % PPM;
+            if( err <= MAX_PPS_ERROR || err >= PPM-MAX_PPS_ERROR )
+                ppsSeen_xtime = curr->pps_xtime;
+        }
         return TIMESYNC_RADIO_INTV;
     }
 
@@ -248,6 +304,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         struct txunit_stats* stats = &txunit_stats[txunit];
         memset(stats->mcu_drifts, 0, sizeof(stats->mcu_drifts));
         stats->mcu_drifts_widx = 0;
+        stats->mcu_drifts_full = 0;
         stats->excessive_drift_cnt = 0;
         stats->drift_thres = MAX_MCU_DRIFT_THRES;
         if( txunit == 0 ) {
@@ -256,6 +313,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
             sum_mcu_drifts = 0;
             memset(sys_drifts, 0, sizeof(sys_drifts));
             memset(&ppsSync, 0, sizeof(ppsSync));
+            ppsSeen_xtime = 0;
             ppsOffset = -1;
             gpsOffset = 0;
             no_pps_thres = NO_PPS_ALARM_INI;
@@ -288,6 +346,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
     stats->mcu_drifts[stats->mcu_drifts_widx] = drift_ppm;
     stats->mcu_drifts_widx = (stats->mcu_drifts_widx + 1) % N_DRIFTS;
     if( stats->mcu_drifts_widx == 0 ) {
+        stats->mcu_drifts_full = 1;
         
         
         
@@ -300,18 +359,41 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
             rt_utcOffset_ts = curr->ustime;
         }
     }
-    if( abs(drift_ppm) > stats->drift_thres ) {
+    int drift_med, drift_dev;
+    drift_limit(stats, &drift_med, &drift_dev);
+    // One line per accepted sample - enough to replay the drift check offline. median/max_dev are
+    // the limits this sample is judged by (window incl. this sample), excessive the count before it.
+    LOG(MOD_SYN|DEBUG, "MCU/SX130X#%d drift sample: %+.1fppm (system clock %+.1fppm) over %ldus quality=%d/%d median=%+.1fppm max_dev=%.1fppm excessive=%d",
+        txunit, drift_ppm/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE, (sL_t)dus, quality, syncQual_thres,
+        drift_med/fPPM_SCALE, drift_dev/fPPM_SCALE, stats->excessive_drift_cnt);
+    if( drift_excessive(drift_ppm, drift_med, drift_dev) ) {
         stats->excessive_drift_cnt += 1;
         if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0 ) {
-            LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (threshold %.1fppm, system clock %.1fppm)",
-                txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, stats->drift_thres/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE);
-            // Several samples in a row disagree with the reference: the reference itself may be
-            // the bad one. The first sync after the concentrator starts is taken unchecked and can
-            // be off by ms (slow SPI read), which then shows up as a drift that only fades as 1/t
-            // and ran into the forced reset below. Use the current sample as reference instead.
-            // A clock that really drifts keeps failing against fresh references and still resets.
-            *last = *curr;
+            LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (median %.1fppm, max deviation %.1fppm, limit %.1fppm, system clock %.1fppm)",
+                txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, drift_med/fPPM_SCALE, drift_dev/fPPM_SCALE,
+                MAX_MCU_DRIFT_THRES/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE);
         }
+        // Several samples in a row disagree with the reference: the reference itself may be the bad
+        // one. The first sync after the concentrator starts is taken unchecked and can be off by ms
+        // (slow SPI read), which shows up as a drift that only fades as 1/t and ran into the forced
+        // reset below. If this sample agrees with the previous rejected one, the two are fine and
+        // the reference is the outlier: use this sample instead. If they disagree too, either one
+        // of them is another outlier (MTCDT: 9-11ms measurements are common right after a start)
+        // or the clock really drifts - keep the reference; a real drift ends in the forced reset.
+        timesync_t* prev = &stats->prev_excessive;
+        if( stats->excessive_drift_cnt >= QUICK_RETRIES && prev->xtime
+            && ral_xtime2sess(prev->xtime) == ral_xtime2sess(curr->xtime) && curr->xtime > prev->xtime ) {
+            double pdxc = (double)(curr->xtime - prev->xtime);
+            int pdrift = curr->rawtime && prev->rawtime
+                ? encodeDriftPPM((double)(curr->rawtime - prev->rawtime)/pdxc)
+                : encodeDriftPPM((double)(curr->ustime - prev->ustime)/pdxc);
+            if( !drift_excessive(pdrift, drift_med, drift_dev) ) {
+                LOG(MOD_SYN|INFO, "MCU/SX130X#%d: samples agree with each other (%.1fppm) but not with the drift reference - replacing it",
+                    txunit, pdrift/fPPM_SCALE);
+                *last = *curr;
+            }
+        }
+        *prev = *curr;
         if( stats->excessive_drift_cnt >= 2*QUICK_RETRIES )
             stats->drift_thres = MAX_MCU_DRIFT_THRES;  // reset - we might be stuck on a very low value
         if( stats->excessive_drift_cnt >= 5*QUICK_RETRIES ) {
@@ -321,6 +403,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         return TIMESYNC_RADIO_INTV/2;
     }
     stats->excessive_drift_cnt = 0;
+    stats->prev_excessive.xtime = 0;
     ustime_t delay = TIMESYNC_RADIO_INTV;
 
     // Only txunit#0 can have PPS or we're not tracking a PPS
@@ -329,7 +412,8 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
 
     if( ppsSync.pps_xtime ) {
         // We are actually tracking PPS - complain if PPS lost
-        s4_t no_pps_secs = (curr->xtime - ppsSync.pps_xtime + PPM/2) / PPM;
+        sL_t pps_xtime = max(ppsSync.pps_xtime, ppsSeen_xtime);
+        s4_t no_pps_secs = (curr->xtime - pps_xtime + PPM/2) / PPM;
         if( no_pps_secs > no_pps_thres ) {
             LOG(MOD_SYN|WARNING, "No PPS pulse for ~%d secs", no_pps_secs);
             no_pps_thres = no_pps_thres >= NO_PPS_ALARM_MAX
@@ -536,6 +620,7 @@ void ts_iniTimesync () {
     pendingServerUstime = 0;
     no_pps_thres = NO_PPS_ALARM_INI;
     memset(&ppsSync, 0, sizeof(ppsSync));   // no PPS ever seen
+    ppsSeen_xtime = 0;
     memset(&txunit_stats, 0, sizeof(txunit_stats));
     for( int i=0; i<MAX_TXUNITS; i++ )
         txunit_stats[i].drift_thres = MAX_MCU_DRIFT_THRES;
