@@ -284,6 +284,10 @@ cd deps/nanopb && bash prep.sh && cd ../..
 # Generate protobuf C files
 cd src
 python3 ../deps/nanopb/git-repo/generator/nanopb_generator.py -I . -D . tc.proto
+# Re-add the CFG_protobuf guard the generator drops, so builds without protobuf
+# (e.g. the mlinux recipes) don't need nanopb's pb.h
+sed -i 's|^#include "tc.pb.h"$|#if defined(CFG_protobuf)\n&|' tc.pb.c
+echo '#endif // defined(CFG_protobuf)' >> tc.pb.c
 cd ..
 
 # Now copy both .proto and generated files to build server
