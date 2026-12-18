@@ -32,6 +32,8 @@
 #error Exactly one of the two params must be set: CFG_ral_lgw CFG_ral_master_slave
 #endif
 
+#include <stdlib.h>
+#include <unistd.h>
 #include "s2conf.h"
 #include "tc.h"
 #include "timesync.h"
@@ -161,6 +163,19 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
     ustime_t r0 = rt_getRawTime();
     ustime_t t0 = rt_getTime();
     u4_t xticks = 0;
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    // Test hook: on MTCAP3 the first measurement after the concentrator starts can take several
+    // ms - the counter is read late in the bracket and the midpoint is off by about half of it.
+    // STATION_TEST_FIRST_SYNC_SKEW_US delays the counter read of each radio session's first
+    // measurement (low 48 bits of last_xtime are 0 until then) by that many us.
+    static int firstSyncSkew = -1;
+    if( firstSyncSkew < 0 ) {
+        str_t v = getenv("STATION_TEST_FIRST_SYNC_SKEW_US");
+        firstSyncSkew = v ? atoi(v) : 0;
+    }
+    if( firstSyncSkew > 0 && (*last_xtime & (((sL_t)1<<RAL_XTSESS_SHIFT)-1)) == 0 )
+        usleep(firstSyncSkew);
+#endif
     // Obtain current free running xtick
 #if defined(CFG_sx1302)
     timestamp_counter_get(&counter_us, &xticks, &pps_xticks);

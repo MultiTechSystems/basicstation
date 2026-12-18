@@ -305,6 +305,12 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0 ) {
             LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (threshold %.1fppm, system clock %.1fppm)",
                 txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, stats->drift_thres/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE);
+            // Several samples in a row disagree with the reference: the reference itself may be
+            // the bad one. The first sync after the concentrator starts is taken unchecked and can
+            // be off by ms (slow SPI read), which then shows up as a drift that only fades as 1/t
+            // and ran into the forced reset below. Use the current sample as reference instead.
+            // A clock that really drifts keeps failing against fresh references and still resets.
+            *last = *curr;
         }
         if( stats->excessive_drift_cnt >= 2*QUICK_RETRIES )
             stats->drift_thres = MAX_MCU_DRIFT_THRES;  // reset - we might be stuck on a very low value
