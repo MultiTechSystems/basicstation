@@ -522,7 +522,10 @@ static void slave_challoc_cb (void* ctx, challoc_t* ch, int flag) {
         break;
     }
     case CHALLOC_CH: {
-        if( ch->chip > n1301 ) break;
+        // ral_challoc spreads leftover channels over chips beyond the plan (e.g. US915 DR0-5
+        // adds a BW500 entry per channel, only one fits a chip). Only chips the plan configures
+        // and this router has get a slaves[] entry: writing slaves[n_slaves] corrupts the heap.
+        if( ch->chip >= n1301 || ch->chip >= n_slaves ) break;
         slaves[ch->chip].upchs.freq[ch->chan] = ch->chdef.freq;
         slaves[ch->chip].upchs.rps[ch->chan] = ch->chdef.rps;
         break;
@@ -670,5 +673,45 @@ void ral_stop () {
     }
 }
 
+
+#if defined(CFG_selftests)
+#include "selftests.h"
+
+// Channel allocation must only write slaves[] entries that exist. A US915 router_config with
+// 8 channels of DR0-5 also yields a BW500 entry per channel (DR4); ral_challoc puts one on
+// chip 0 and spreads the rest over chips 1..7. With one slave, slave_challoc_cb used to write
+// slaves[1] - past the array, ~4.5KB in, so ASan's redzone doesn't see it. On MTCAP3 it
+// overwrote the TC websocket's host pointer and station segfaulted when the LNS went away.
+static int challoc_overrun (int n1301) {
+    chdefl_t upchs = {{0}};
+    for( int i=0; i<8; i++ ) {
+        upchs.freq[i]   = upchs.freq[8+i] = 902300000 + i*200000;
+        upchs.rps[i]    = (struct chrps){ .minSF=SF10, .maxSF=SF7, .bw=BW125 };
+        upchs.rps[8+i]  = (struct chrps){ .minSF=SF8,  .maxSF=SF8, .bw=BW500 };
+    }
+    slave_t* saved = slaves;
+    int saved_n = n_slaves;
+    // One slave, plus a guard entry right behind it that must stay untouched
+    slave_t* guarded = calloc(2, sizeof(slave_t));
+    memset(&guarded[1], 0xA5, sizeof(slave_t));
+    slave_t pattern;
+    memset(&pattern, 0xA5, sizeof(pattern));
+    slaves = guarded;
+    n_slaves = 1;
+    ral_challoc(&upchs, slave_challoc_cb, &n1301);
+    int overrun = memcmp(&guarded[1], &pattern, sizeof(slave_t)) != 0;
+    int chip0ok = guarded[0].upchs.freq[0] == 902300000 && guarded[0].upchs.freq[7] == 903700000;
+    slaves = saved;
+    n_slaves = saved_n;
+    free(guarded);
+    TCHECK(chip0ok);
+    return overrun;
+}
+
+void selftest_ral_master () {
+    TCHECK(!challoc_overrun(1));   // plan for 1 chip on a 1-slave router (US915 8ch, MTCAP3)
+    TCHECK(!challoc_overrun(2));   // plan asks for more chips than the router has
+}
+#endif // defined(CFG_selftests)
 
 #endif // defined(CFG_lgw1) && defined(CFG_ral_master_slave)

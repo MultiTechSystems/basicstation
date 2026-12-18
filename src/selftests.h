@@ -58,6 +58,9 @@ extern int selftest_tcpb ();
 #define TSTART() int _terrs = 0
 #define TDONE() return _terrs
 extern void selftest_timesync ();
+#if defined(CFG_lgw1) && defined(CFG_ral_master_slave)
+extern void selftest_ral_master ();
+#endif
 
 void selftest_fail (const char* expr, const char* file, int line);
 void selftests ();

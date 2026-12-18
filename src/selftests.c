@@ -47,6 +47,9 @@ static void (*const selftest_fns[])() = {
     selftest_fs,
     selftest_s2e,
     selftest_timesync,
+#if defined(CFG_lgw1) && defined(CFG_ral_master_slave)
+    selftest_ral_master,
+#endif
     NULL
 };
 
