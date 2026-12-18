@@ -38,6 +38,10 @@ all:	build-local/bin/crc32 \
 s-all s-load s-clean: ${BD}/s2core/makefile
 	${MAKE} -C ${<D} ${@:s-%=%}
 
+# s2core compiles against the dependencies' installed headers (e.g. mbedtls/ssl.h) and src/kwcrc.h.
+# With make -j they were built alongside it: a source could include a half-copied header.
+s-all: | src/kwcrc.h deps
+
 ${BD}/%/makefile : makefile.%
 	mkdir -p ${@D} ${BD}/bin ${BD}/lib
 	cd ${@D} && (	echo "platform=${platform}"; \
