@@ -32,7 +32,9 @@
 #error Exactly one of the two params must be set: CFG_ral_lgw CFG_ral_master_slave
 #endif
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "s2conf.h"
 #include "tc.h"
@@ -137,6 +139,10 @@ int ral_rps2sf (rps_t rps) {
     return SF_MAP[rps_sf(rps)];
 }
 
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+sL_t lgwsim_counterOffset (void);   // lgwsim.c / lgwsim1302.c - for the sync profile test hook
+#endif
+
 // Make a clock sync measurement:
 //  pps_en      w/o checking on latches PPS xticks
 //  last_xtime  read and update last xticks to form a continuous 64 bit time
@@ -182,8 +188,65 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
 #else
     lgw_get_trigcnt(&xticks);
 #endif
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    // Test hook: the simulated counter is exact and read instantly, real ones are not.
+    // STATION_TEST_SYNC_NOISE_FILE names a sync profile, e.g. recorded on a gateway (see
+    // regr-tests/profileexport.py): one line per measurement, "<error_us> [<quality_us>]", '#' starts
+    // a comment. Each measurement takes the next line, cycling through the file:
+    //  - error: shifts the counter read. A positive error reads the counter early, so the measured
+    //    MCU/SX130X drift comes out higher. PPS latches are not shifted - they are captured by the
+    //    concentrator, not read by the MCU.
+    //  - quality: replaces the measured read time (see the return value), which drives the quality
+    //    filter in timesync.c. Without it the simulator's ~0us is reported.
+    static double* syncNoise;
+    static int* syncNoiseQual;
+    static int syncNoiseN = -1, syncNoiseIdx;
+    int profQual = -1;
+    double profErr = 0.0;
+    if( syncNoiseN < 0 ) {
+        syncNoiseN = 0;
+        str_t fn = getenv("STATION_TEST_SYNC_NOISE_FILE");
+        FILE* f = fn ? fopen(fn, "r") : NULL;
+        if( f ) {
+            char line[256]; int cap = 0, nqual = 0;
+            while( fgets(line, sizeof(line), f) ) {
+                char* hash = strchr(line, '#');
+                if( hash ) *hash = 0;
+                double v; int q;
+                int n = sscanf(line, "%lf %d", &v, &q);
+                if( n < 1 )
+                    continue;
+                if( syncNoiseN == cap ) {
+                    cap = cap ? 2*cap : 1024;
+                    syncNoise = realloc(syncNoise, cap * sizeof(double));
+                    syncNoiseQual = realloc(syncNoiseQual, cap * sizeof(int));
+                }
+                syncNoise[syncNoiseN] = v;
+                syncNoiseQual[syncNoiseN] = n == 2 ? q : -1;
+                nqual += n == 2;
+                syncNoiseN++;
+            }
+            fclose(f);
+            LOG(MOD_SYN|INFO, "Test: %d sync timing errors (%d with quality) from %s", syncNoiseN, nqual, fn);
+        }
+    }
+    if( syncNoiseN > 0 ) {
+        profErr = syncNoise[syncNoiseIdx];
+        profQual = syncNoiseQual[syncNoiseIdx];
+        syncNoiseIdx = (syncNoiseIdx + 1) % syncNoiseN;
+    }
+#endif
     ustime_t t1 = rt_getTime();
     ustime_t r1 = rt_getRawTime();
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    if( syncNoiseN > 0 ) {
+        // Replay the profile exactly: take the simulated counter at the bracket's midpoint, not
+        // at whatever point inside the bracket it was read - that would add the host's scheduling
+        // jitter (~1us, i.e. ppm at short sync intervals) to the recorded errors.
+        xticks = (u4_t)((sL_t)((r0+r1)/2) - lgwsim_counterOffset());
+        xticks -= (s4_t)(profErr >= 0 ? profErr + 0.5 : profErr - 0.5);
+    }
+#endif
     sL_t d = (s4_t)(xticks - *last_xtime);
     if( d < 0 ) {
         LOG(MOD_SYN|CRITICAL,
@@ -194,6 +257,65 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
     timesync->xtime = *last_xtime += d;
     timesync->ustime = (t0+t1)/2;
     timesync->rawtime = (r0+r1)/2;
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    // Test hook: the simulated counter runs on the MCU's raw clock, so the oscillators never
+    // drift apart. STATION_TEST_RAW_DRIFT_PPM makes the raw MCU time seen by the drift check run
+    // that many ppm off the counter (MTCAP3s measure ~-20ppm). rawtime feeds only that check.
+    // STATION_TEST_RAW_DRIFT_STEP="<after_s>:<ppm>" changes the drift to ppm that many seconds
+    // after the first measurement - a step in the oscillator drift, without a jump in time.
+    static int rawDriftIni;
+    static double rawDriftPPM, stepPPM;
+    static ustime_t stepAt;   // raw time of the step, 0: none
+    if( !rawDriftIni ) {
+        str_t v = getenv("STATION_TEST_RAW_DRIFT_PPM");
+        rawDriftPPM = v ? atof(v) : 0.0;
+        str_t st = getenv("STATION_TEST_RAW_DRIFT_STEP");
+        double after;
+        if( st && sscanf(st, "%lf:%lf", &after, &stepPPM) == 2 ) {
+            stepAt = timesync->rawtime + (ustime_t)(after * 1e6);
+            LOG(MOD_SYN|INFO, "Test: raw MCU drift %+.1fppm, %+.1fppm from %.0fs on", rawDriftPPM, stepPPM, after);
+        }
+        rawDriftIni = 1;
+    }
+    if( rawDriftPPM != 0.0 || stepAt ) {
+        ustime_t r = timesync->rawtime;
+        double off = stepAt && r > stepAt
+            ? stepAt * rawDriftPPM / 1e6 + (r - stepAt) * stepPPM / 1e6
+            : r * rawDriftPPM / 1e6;
+        timesync->rawtime += (ustime_t)off;
+    }
+#endif
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    // Test hook: STATION_TEST_SLOW_SYNCS="<first>:<count>:<us>[:nopps],..." (up to 4 ranges) reports
+    // syncs number first..first+count-1 (1-based, per process) as that many us slower, so the quality
+    // filter drops them - the measured values are not changed. With :nopps those syncs also see no
+    // PPS latch, as if PPS were lost.
+    static int slowN = -1, slowFirst[4], slowCount[4], slowUs[4], slowNoPps[4], syncNo;
+    if( slowN < 0 ) {
+        slowN = 0;
+        str_t v = getenv("STATION_TEST_SLOW_SYNCS");
+        while( v && *v && slowN < 4 ) {
+            char np[8] = "";
+            if( sscanf(v, "%d:%d:%d:%7[a-z]", &slowFirst[slowN], &slowCount[slowN], &slowUs[slowN], np) < 3 )
+                break;
+            slowNoPps[slowN] = strcmp(np, "nopps") == 0;
+            LOG(MOD_SYN|INFO, "Test: syncs %d..%d reported %dus slower%s", slowFirst[slowN],
+                slowFirst[slowN]+slowCount[slowN]-1, slowUs[slowN], slowNoPps[slowN] ? ", without PPS" : "");
+            slowN += 1;
+            v = strchr(v, ',');
+            v = v ? v+1 : NULL;
+        }
+    }
+    int slowAdd = 0;
+    syncNo += 1;
+    for( int i=0; i<slowN; i++ ) {
+        if( syncNo >= slowFirst[i] && syncNo < slowFirst[i]+slowCount[i] ) {
+            slowAdd = slowUs[i];
+            if( slowNoPps[i] )
+                pps_xticks = 0;
+        }
+    }
+#endif
     timesync->pps_xtime = 0; // Will be set if pps_en is set and valid PPS observation is available
     if( pps_en ) {
         // PPS latch will hold now current xticks
@@ -210,6 +332,9 @@ int ral_getTimesync (u1_t pps_en, sL_t* last_xtime, timesync_t* timesync) {
     }
     LOG(MOD_SYN|XDEBUG, "SYNC: ustime=0x%012lX (Q=%3d): xticks=0x%08x xtime=0x%lX - PPS: pps_xticks=0x%08x (%u) pps_xtime=0x%lX (pps_en=%d)",
         timesync->ustime, (int)(t1-t0), xticks, timesync->xtime, pps_xticks, pps_xticks, timesync->pps_xtime, pps_en);
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    return (profQual >= 0 ? profQual : (int)(t1-t0)) + slowAdd;
+#endif
     return (int)(t1-t0);
 }
 

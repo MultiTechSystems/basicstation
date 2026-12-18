@@ -8,7 +8,7 @@
 
 . $(dirname $0)/run-tests-common
 
-TESTS="test2-gps test2-pps test2-pps-multislave test2-nopps-multislave test2-fuzzy-refresh test2-ntp-slew test2-first-sync-skew"
+TESTS="test2-gps test2-pps test2-pps-multislave test2-nopps-multislave test2-fuzzy-refresh test2-ntp-slew test2-first-sync-skew test2-sync-noise test2-sync-outlier test2-sync-profile test2-drift-step test2-pps-slow-syncs"
 CATEGORY="pps"
 
 run_tests "$@"

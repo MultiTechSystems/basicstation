@@ -109,6 +109,13 @@ static sL_t xticks () {
     return sys_rawTime() - timeOffset;
 }
 
+#if defined(CFG_testing)
+// For test hooks (ral_getTimesync): the simulated counter is sys_rawTime() minus this.
+sL_t lgwsim_counterOffset (void) {
+    return timeOffset;
+}
+#endif
+
 
 static u4_t airtime (int datarate, int bandwidth, int plen) {
     int sf, bw;
