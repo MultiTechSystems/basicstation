@@ -1,0 +1,4 @@
+station.log*
+*.info
+tc-bak.*
+station-ap2.pid

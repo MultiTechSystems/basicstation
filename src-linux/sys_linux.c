@@ -460,7 +460,7 @@ void sys_usleep (sL_t us) {
 }
 
 
-sL_t sys_time () {
+static sL_t monotonic_us () {
     struct timespec tp;
     int err = clock_gettime(CLOCK_MONOTONIC, &tp);
     if( err == -1 )
@@ -469,13 +469,33 @@ sL_t sys_time () {
 }
 
 
+sL_t sys_time () {
+    sL_t us = monotonic_us();
+#if defined(CFG_testing) && (defined(CFG_lgwsim) || defined(CFG_lgwsim1302))
+    // Test hook: emulate ntpd slewing CLOCK_MONOTONIC by STATION_TEST_NTP_SLEW_PPM.
+    // sys_rawTime() and the simulated SX130X counter stay unslewed, like the hardware.
+    static int slewIni;
+    static double slewPPM;
+    if( !slewIni ) {
+        str_t s = getenv("STATION_TEST_NTP_SLEW_PPM");
+        slewPPM = s ? atof(s) : 0.0;
+        slewIni = 1;
+    }
+    if( slewPPM != 0.0 )
+        us += (sL_t)(us * slewPPM / 1e6);
+#endif
+    return us;
+}
+
+
 // CLOCK_MONOTONIC (sys_time) is rate-adjusted by ntpd/chrony: while they slew it runs off the
 // MCU oscillator by up to ~500ppm. CLOCK_MONOTONIC_RAW is not adjusted, so the MCU/SX130X drift
 // measured on it is the drift of the two oscillators only.
 sL_t sys_rawTime () {
-#if defined(CFG_lgwsim)
-    // The simulated SX130X counter runs on sys_time() - see lgwsim.c
-    return sys_time();
+#if defined(CFG_lgwsim) || defined(CFG_lgwsim1302)
+    // The simulated SX130X counter runs on this clock (see lgwsim.c/lgwsim1302.c), and so does
+    // the Python side of the simulator (time.monotonic()) - unslewed CLOCK_MONOTONIC.
+    return monotonic_us();
 #else
     struct timespec tp;
     if( clock_gettime(CLOCK_MONOTONIC_RAW, &tp) == -1 )

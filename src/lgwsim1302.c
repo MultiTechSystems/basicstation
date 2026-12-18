@@ -142,7 +142,7 @@ static int cca (sL_t txtime, u4_t txfreq) {
 }
 
 static sL_t xticks () {
-    return sys_time() - timeOffset;
+    return sys_rawTime() - timeOffset;
 }
 
 // Airtime calculation for SX1302 (uses direct SF values)
@@ -373,7 +373,7 @@ int lgw_start (void) {
         return LGW_HAL_ERROR;
     memset(&cca_msg, 0, sizeof(cca_msg));
     memset(&sockAddr, 0, sizeof(sockAddr));
-    timeOffset = sys_time() - 0x10000000;
+    timeOffset = sys_rawTime() - 0x10000000;
     sockAddr.sun_family = AF_UNIX;
     snprintf(sockAddr.sun_path, sizeof(sockAddr.sun_path), "%s", sockPath);
     LOG(MOD_SIM|INFO, "LGWSIM1302: Starting with socket %s", sockPath);

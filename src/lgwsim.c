@@ -106,7 +106,7 @@ static int cca (sL_t txtime, u4_t txfreq) {
 
 static sL_t xticks () {
     // Make it different from ustime_t to increase test coverage
-    return sys_time() - timeOffset;
+    return sys_rawTime() - timeOffset;
 }
 
 
@@ -305,7 +305,7 @@ int lgw_start () {
     memset(&sockAddr, 0, sizeof(sockAddr));
     // Make xticks different from ustime to cover more test ground.
     // xticks start at ~(1<<28) whenever a radio simulation starts.
-    timeOffset = sys_time() - 0x10000000;
+    timeOffset = sys_rawTime() - 0x10000000;
     sockAddr.sun_family = AF_UNIX;
     snprintf(sockAddr.sun_path, sizeof(sockAddr.sun_path), "%s", sockPath);
     rt_yieldTo(&conn_tmr, try_connecting);
