@@ -44,8 +44,9 @@ import testutils as tstu
 #
 # sync-outlier.txt (STATION_TEST_SYNC_NOISE_FILE, us per sync): first sync +1300us, the third
 # retry +4000us, the rest 0. The reference may only be replaced by a sample that agrees with the
-# previous rejected one: the outlier is skipped, the reference replaced at the 5th retry, so at
-# most one warning (3 retries) and no run of 6.
+# previous rejected one: the outlier is skipped, the reference replaced at the 5th retry, and no
+# run of 6. No sample has confirmed the first sync as reference, so station only logs that at INFO
+# and doesn't warn (a warning would come at 6 retries).
 
 NOISE = 'sync-outlier.txt'
 RUNTIME = 40.0
@@ -90,19 +91,21 @@ async def check():
             print('  station: ' + l, flush=True)
     loaded = re.search(r'Test: (\d+) sync timing errors', log)
     retries = [int(x) for x in re.findall(r'Repeated excessive clock drifts .* \((\d+) retries\)', log)]
+    unconfirmed = len(re.findall(r'excessive drifts against an unconfirmed reference', log))
     replaced = len(re.findall(r'but not with the drift reference - replacing it', log))
     samples = len(re.findall(r'drift sample:', log))
-    print('samples=%d excessive_retries=%s replaced=%d exited=%s' % (samples, retries, replaced, exited), flush=True)
+    print('samples=%d excessive_retries=%s unconfirmed=%d replaced=%d exited=%s'
+          % (samples, retries, unconfirmed, replaced, exited), flush=True)
     if exited:
         await muxs.testDone(1, 'station exited (rc=%s)' % station.returncode)
     if not loaded:
         await muxs.testDone(1, 'sync error sequence not loaded')
     if samples < 12:
         await muxs.testDone(1, 'only %d drift samples' % samples)
-    if not retries:
-        await muxs.testDone(1, 'no excessive drift logged - bad first sync not applied?')
-    if max(retries) >= 6:
-        await muxs.testDone(1, 'excessive drifts reached %d retries - outlier taken as drift reference' % max(retries))
+    if retries:
+        await muxs.testDone(1, 'excessive drift warning at %s retries - a bad first sync is not worth a warning' % retries)
+    if not unconfirmed:
+        await muxs.testDone(1, 'no excessive drifts against the first sync logged - bad first sync not applied?')
     if replaced != 1:
         await muxs.testDone(1, 'drift reference replaced %d times, expected once' % replaced)
     await muxs.testDone(0)

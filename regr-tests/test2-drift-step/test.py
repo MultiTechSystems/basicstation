@@ -44,15 +44,20 @@ import testutils as tstu
 #            drifts" warning, no reset, the new drift accepted. With the old threshold (q90 of
 #            |drift|, also at 150%) every sample after the step was excessive until the 6th retry
 #            reset the threshold: 2 warnings.
-#   +150ppm  beyond it: must still end in "Clock drift could not recover, forcing reset".
+#   +150ppm  beyond it: must still end in "Clock drift could not recover, forcing reset". After the
+#            step the drift reference was confirmed by good samples: the first warning comes at
+#            3 retries. With the drift already there when the radio starts, no sample confirms the
+#            first sync as reference: the first warning comes at 6 retries (a bad first sync is
+#            replaced before that), the reset as before.
 # Noise-free, at a 420ms sync interval: the step comes after 15s, when 20+ samples are in.
 
 INTV = '"420ms"'
 STEP_AFTER = 15
 RUNS = [
-    # step to ppm, run for s, expect forced reset
-    (60, 40.0, False),
-    (150, 40.0, True),
+    # step to ppm, after s, run for s, expect forced reset, retries at the first warning
+    (60,  STEP_AFTER, 40.0, False, None),
+    (150, STEP_AFTER, 40.0, True,  3),
+    (150, 0,          40.0, True,  6),
 ]
 
 muxs = None
@@ -83,12 +88,12 @@ def read_log ():
     return txt
 
 
-async def run_step (ppm, runtime, expect_reset):
+async def run_step (ppm, after, runtime, expect_reset, first_warn):
     for old in os.listdir('.'):
         if old.startswith('station.log') or old.startswith('slave-0.log'):
             os.remove(old)
     env = dict(os.environ, STATION_TEST_RAW_DRIFT_PPM='-20',
-               STATION_TEST_RAW_DRIFT_STEP='%d:%d' % (STEP_AFTER, ppm), TIMESYNC_RADIO_INTV=INTV)
+               STATION_TEST_RAW_DRIFT_STEP='%d:%d' % (after, ppm), TIMESYNC_RADIO_INTV=INTV)
     station = await subprocess.create_subprocess_exec('station', '-p', '--temp', '.', env=env)
     procs.append(station)
     t0 = time.time()
@@ -106,13 +111,15 @@ async def run_step (ppm, runtime, expect_reset):
     drifts = [float(x) for x in re.findall(r'drift sample: ([-+][\d.]+)ppm', log)]
     retries = [int(x) for x in re.findall(r'Repeated excessive clock drifts .* \((\d+) retries\)', log)]
     reset = 'could not recover' in log
-    print('step -20 -> %+dppm: samples=%d last drifts=%s excessive_retries=%s forced_reset=%s exited=%s'
-          % (ppm, len(drifts), drifts[-3:], retries, reset, exited), flush=True)
+    print('step -20 -> %+dppm after %ds: samples=%d last drifts=%s excessive_retries=%s forced_reset=%s exited=%s'
+          % (ppm, after, len(drifts), drifts[-3:], retries, reset, exited), flush=True)
     if not step:
         return 'drift step not set up'
     if expect_reset:
         if not reset:
             return 'no forced reset - a drift beyond MAX_MCU_DRIFT_THRES went undetected'
+        if not retries or retries[0] != first_warn:
+            return 'first excessive drift warning at %s retries, expected %d' % (retries[:1] or None, first_warn)
         return None
     if exited is not None:
         return 'station exited (rc=%s)' % exited
@@ -132,10 +139,10 @@ async def test_start():
     await muxs.start_server()
     await sim.start_server()
     problems = []
-    for ppm, runtime, expect_reset in RUNS:
-        p = await run_step(ppm, runtime, expect_reset)
+    for ppm, after, runtime, expect_reset, first_warn in RUNS:
+        p = await run_step(ppm, after, runtime, expect_reset, first_warn)
         if p:
-            problems.append('%+dppm: %s' % (ppm, p))
+            problems.append('%+dppm after %ds: %s' % (ppm, after, p))
     await muxs.testDone(1 if problems else 0, '; '.join(problems))
 
 tstu.setup_logging()

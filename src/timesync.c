@@ -109,6 +109,7 @@ static struct txunit_stats {
     int mcu_drifts_widx;
     int mcu_drifts_full;        // mcu_drifts filled at least once since the session started
     timesync_t prev_excessive;  // last sample rejected as excessive drift (see ts_updateTimesync)
+    int ref_confirmed;          // a sample has agreed with the drift reference since it was set
 } txunit_stats[MAX_TXUNITS];
 static int         sys_drifts[N_DRIFTS]; // system clock vs SX130X#0 - same index as txunit_stats[0].mcu_drifts
 static int         sum_mcu_drifts;    // sum of sys_drifts
@@ -305,6 +306,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         memset(stats->mcu_drifts, 0, sizeof(stats->mcu_drifts));
         stats->mcu_drifts_widx = 0;
         stats->mcu_drifts_full = 0;
+        stats->ref_confirmed = 0;
         stats->excessive_drift_cnt = 0;
         stats->drift_thres = MAX_MCU_DRIFT_THRES;
         if( txunit == 0 ) {
@@ -368,7 +370,15 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
         drift_med/fPPM_SCALE, drift_dev/fPPM_SCALE, stats->excessive_drift_cnt);
     if( drift_excessive(drift_ppm, drift_med, drift_dev) ) {
         stats->excessive_drift_cnt += 1;
-        if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0 ) {
+        // A reference no sample has agreed with yet is most likely the session's first sync, taken
+        // unchecked and often off by ms (see below). That ends in a replacement within a few retries
+        // (MTCAP3 soak: 62 radio starts, 18 reached 3 retries, all replaced by the 5th): don't warn
+        // before 2*QUICK_RETRIES then. A confirmed reference warns from QUICK_RETRIES on, as before.
+        if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0
+            && !stats->ref_confirmed && stats->excessive_drift_cnt < 2*QUICK_RETRIES ) {
+            LOG(MOD_SYN|INFO, "MCU/SX130X#%d: %d excessive drifts against an unconfirmed reference (first sync?): %.1fppm (median %.1fppm, max deviation %.1fppm)",
+                txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, drift_med/fPPM_SCALE, drift_dev/fPPM_SCALE);
+        } else if( (stats->excessive_drift_cnt % QUICK_RETRIES) == 0 ) {
             LOG(MOD_SYN|WARNING, "Repeated excessive clock drifts between MCU/SX130X#%d (%d retries): %.1fppm (median %.1fppm, max deviation %.1fppm, limit %.1fppm, system clock %.1fppm)",
                 txunit, stats->excessive_drift_cnt, drift_ppm/fPPM_SCALE, drift_med/fPPM_SCALE, drift_dev/fPPM_SCALE,
                 MAX_MCU_DRIFT_THRES/fPPM_SCALE, sys_drift_ppm/fPPM_SCALE);
@@ -391,6 +401,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
                 LOG(MOD_SYN|INFO, "MCU/SX130X#%d: samples agree with each other (%.1fppm) but not with the drift reference - replacing it",
                     txunit, pdrift/fPPM_SCALE);
                 *last = *curr;
+                stats->ref_confirmed = 0;
             }
         }
         *prev = *curr;
@@ -404,6 +415,7 @@ ustime_t ts_updateTimesync (u1_t txunit, int quality, const timesync_t* curr) {
     }
     stats->excessive_drift_cnt = 0;
     stats->prev_excessive.xtime = 0;
+    stats->ref_confirmed = 1;
     ustime_t delay = TIMESYNC_RADIO_INTV;
 
     // Only txunit#0 can have PPS or we're not tracking a PPS

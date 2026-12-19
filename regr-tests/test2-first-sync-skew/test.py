@@ -46,7 +46,8 @@ import testutils as tstu
 #
 # STATION_TEST_FIRST_SYNC_SKEW_US delays the counter read of each radio session's first sync
 # in simulator test builds (ral_lgw.c). Station must replace the bad reference after a few
-# excessive drifts and keep running.
+# excessive drifts and keep running. No sample confirmed the first sync, so the excessive drifts
+# are logged at INFO and must not end in a warning.
 
 SKEW_US = 4000
 RUNTIME = 30.0          # the forced reset came ~17s after the concentrator started
@@ -87,18 +88,22 @@ async def check():
     exited = station.returncode is not None
     log = station_log()
     retries = [int(x) for x in re.findall(r'Repeated excessive clock drifts .* \((\d+) retries\)', log)]
+    unconfirmed = len(re.findall(r'excessive drifts against an unconfirmed reference', log))
+    replaced = len(re.findall(r'drift reference - replacing it', log))
     crit = 'Clock drift could not recover' in log
     for line in log.splitlines():
-        if re.search(r'excessive clock drifts|could not recover|Concentrator started', line):
+        if re.search(r'excessive clock drifts|unconfirmed reference|replacing it|could not recover|Concentrator started', line):
             print('  station: ' + line, flush=True)
-    print('skew=%dus exited=%s rc=%s excessive_retries=%s forced_reset=%s'
-          % (SKEW_US, exited, station.returncode, retries, crit), flush=True)
+    print('skew=%dus exited=%s rc=%s excessive_retries=%s unconfirmed=%d replaced=%d forced_reset=%s'
+          % (SKEW_US, exited, station.returncode, retries, unconfirmed, replaced, crit), flush=True)
     if exited or crit:
         await muxs.testDone(1, 'station exited (rc=%s) - kept a bad first sync as drift reference' % station.returncode)
-    if not retries:
-        await muxs.testDone(1, 'no excessive drift logged - skewed first sync not applied?')
-    if max(retries) >= 6:
-        await muxs.testDone(1, 'excessive drifts reached %d retries - bad reference not replaced' % max(retries))
+    if retries:
+        await muxs.testDone(1, 'excessive drift warning at %s retries - a bad first sync is not worth a warning' % retries)
+    if not unconfirmed:
+        await muxs.testDone(1, 'no excessive drifts against the first sync logged - skewed first sync not applied?')
+    if not replaced:
+        await muxs.testDone(1, 'bad first sync not replaced as drift reference')
     await muxs.testDone(0)
 
 
