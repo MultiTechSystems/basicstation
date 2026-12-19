@@ -75,6 +75,11 @@ function default_cleanup () {
     killall -q station || true
     sleep 1
     killall -q -s9 station || true
+    # Station is gone, so its pid file is stale (station-ap1/ap2.pid, see makePidFilename in
+    # sys_linux.c - most .gitignore files still list the old station.pid). Remove it always, also
+    # with --keep and at the start of a test: a later run, e.g. in another container, may find a
+    # live process with that pid and station then refuses to start ("still running").
+    rm -f station-ap1.pid station-ap2.pid station.pid || true
     # Kill any other processes related to test script
     pids="$timerpid $(jobs -p)"
     kill    $pids || true
