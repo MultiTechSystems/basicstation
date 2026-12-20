@@ -53,6 +53,7 @@
 // Include SX1302 HAL headers directly
 #include "lgw/loragw_hal.h"
 #include "lgw/loragw_reg.h"
+#include "lgw/loragw_sx1302.h"
 
 #include "rt.h"
 #include "s2e.h"
@@ -572,34 +573,21 @@ int timestamp_counter_get(timestamp_counter_t *self, uint32_t *inst, uint32_t *p
     return 0;
 }
 
-// IF chain modem configuration (SX1302 defines: 0=LORA_MULTI, 1=LORA_SERVICE, 2=FSK)
-// For SX1302: IF0-7 are LORA_MULTI (0), IF8 is LORA_SERVICE (1), IF9 is FSK (2)
-#define IF_LORA_MULTI   0
-#define IF_LORA_SERVICE 1
-#define IF_FSK          2
-
-// Note: SX1302 uses different naming than SX1301 (IF_LORA_STD -> IF_LORA_SERVICE)
-static const uint8_t ifmod_config_1302[LGW_IF_CHAIN_NB] = {
-    IF_LORA_MULTI,   // IF0
-    IF_LORA_MULTI,   // IF1
-    IF_LORA_MULTI,   // IF2
-    IF_LORA_MULTI,   // IF3
-    IF_LORA_MULTI,   // IF4
-    IF_LORA_MULTI,   // IF5
-    IF_LORA_MULTI,   // IF6
-    IF_LORA_MULTI,   // IF7
-    IF_LORA_SERVICE, // IF8 - LoRa service channel (single SF)
-    IF_FSK           // IF9 - FSK channel
+// IF chain modems, as LGW_IFMODEM_CONFIG in libloragw (loragw_sx1302.c). Defined as an array
+// like there: sx130xconf.c declares extern const uint8_t ifmod_config[LGW_IF_CHAIN_NB] and
+// compares the entries with the IF_* values from loragw_sx1302.h.
+const uint8_t ifmod_config[LGW_IF_CHAIN_NB] = {
+    IF_LORA_MULTI, IF_LORA_MULTI, IF_LORA_MULTI, IF_LORA_MULTI,    // IF0-3
+    IF_LORA_MULTI, IF_LORA_MULTI, IF_LORA_MULTI, IF_LORA_MULTI,    // IF4-7
+    IF_LORA_STD,     // IF8 - LoRa service channel (single SF)
+    IF_FSK_STD       // IF9 - FSK channel
 };
-
-// Exported as ifmod_config for compatibility with code that expects this name
-const uint8_t *ifmod_config = ifmod_config_1302;
 
 // Get IF modem config by chain index
 uint8_t sx1302_get_ifmod_config(uint8_t if_chain) {
     if( if_chain >= LGW_IF_CHAIN_NB )
         return IF_LORA_MULTI;  // Default
-    return ifmod_config_1302[if_chain];
+    return ifmod_config[if_chain];
 }
 
 // LCOV_EXCL_STOP
