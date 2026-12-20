@@ -574,16 +574,9 @@ void sys_credComplete (int cred_cat, int len) {
     data[SYS_CRED_MYCERT] = pendData+co; datalen[SYS_CRED_MYCERT] = cl;
     data[SYS_CRED_MYKEY]  = pendData+ko; datalen[SYS_CRED_MYKEY]  = kl;
 
-    u1_t * p = (u1_t*)pendData;
-    LOG(MOD_SYS|INFO, " credComplete - trust_off=%4u, trust_len=%4u               %02x %02x %02x %02x  %02x %02x %02x %02x",
-        to, tl,                                     p[to+0], p[to+1], p[to+2], p[to+3],p[to+4], p[to+5], p[to+6], p[to+7]
-    );
-    LOG(MOD_SYS|INFO, " credComplete - cert_off =%4u, cert_len =%4u  %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x",
-        co, cl, p[co-4], p[co-3], p[co-2], p[co-1], p[co+0], p[co+1], p[co+2], p[co+3], p[co+4], p[co+5], p[co+6], p[co+7]
-    );
-    LOG(MOD_SYS|INFO, " credComplete - key_off  =%4u, key_len  =%4u  %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x",
-        ko, kl, p[ko-4], p[ko-3], p[ko-2], p[ko-1], p[ko+0], p[ko+1], p[ko+2], p[ko+3], p[ko+4], p[ko+5], p[ko+6], p[ko+7]
-    );
+    LOG(MOD_SYS|INFO, " credComplete - trust_off=%4u, trust_len=%4u", to, tl);
+    LOG(MOD_SYS|INFO, " credComplete - cert_off =%4u, cert_len =%4u", co, cl);
+    LOG(MOD_SYS|INFO, " credComplete - key_off  =%4u, key_len  =%4u", ko, kl);
     if( datalen[SYS_CRED_TRUST] + datalen[SYS_CRED_MYCERT] + datalen[SYS_CRED_MYKEY] > len ) {
         LOG(MOD_SYS|ERROR, "Failed to parse %s credentials! Lengths do not align segment_len=%d parsed_len=%d. Ignoring.",
             categoryName(cred_cat),
