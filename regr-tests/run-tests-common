@@ -14,6 +14,7 @@ X=$(echo -e "\033[0m")
 
 # Default variants - can be overridden
 # Note: SX1302 variants (testsim1302, testms1302) will be available after merging add-SF5-SF6 branch
+. "$(dirname "${BASH_SOURCE[0]}")/runlib.sh"
 DEFAULT_VARIANTS="testsim testms"
 
 run_tests() {
@@ -41,6 +42,7 @@ run_tests() {
             --variants=* )      variants="${1#--variants=}" ;;
             -T* )               tests="${1#-T}" ;;
             --tests=* )         tests="${1#--tests=}" ;;
+            --timeout=* )       REGR_TEST_TIMEOUT="${1#--timeout=}" ;;
             -h | --help )
                 echo "Usage: $0 [options]"
                 echo "Options:"
@@ -53,6 +55,7 @@ run_tests() {
                 echo "  --ms              Run only multi-slave variant (testms)"
                 echo "  -V<variants>      Specify variants (space-separated)"
                 echo "  -T<tests>         Specify tests (space-separated)"
+                echo "  --timeout=<secs>  Kill a test after this long (default ${REGR_TEST_TIMEOUT}s, or REGR_TEST_TIMEOUT)"
                 echo ""
                 echo "Category: $category"
                 echo "Default tests: $tests"
@@ -147,10 +150,8 @@ run_tests() {
             set -o pipefail
             if [[ "$IGNORE" != "" ]] && [[ "$testdir" =~ $IGNORE ]]; then
                 echo "--- Test N/A ---" > "$tfile"
-            elif [[ $verbose -eq 1 ]]; then
-                TEST_VARIANT=$variant make -C "$testdir" 2>&1 | tee "$tfile"
             else
-                TEST_VARIANT=$variant make -C "$testdir" >"$tfile" 2>&1
+                run_test_make "$variant" "$testdir" "$tfile" $verbose
             fi
             local xcode=$?
             set +o pipefail
