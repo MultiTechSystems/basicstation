@@ -48,6 +48,7 @@ sim = None
 
 class TestMuxs(tu.Muxs):
     exp_seqno = []
+    probes = set()
     seqno = 0
     ws = None
     send_task = None
@@ -68,6 +69,9 @@ class TestMuxs(tu.Muxs):
         os._exit(status)
 
     async def handle_dntxed(self, ws, msg):
+        if msg['seqno'] in self.probes:
+            self.ev.set()
+            return
         if [msg['seqno']] != self.exp_seqno[0:1]:
             logger.error('DNTXED: %r\nbut expected seqno=%r' % (msg, self.exp_seqno))
             await self.testDone(2)
@@ -96,11 +100,28 @@ class TestMuxs(tu.Muxs):
         self.seqno += 1
         return dnmsg
 
+    async def wait_timesync(self, timeout=30.0):
+        # Class C is dropped until station has its first time sync with the SX130X, and when that
+        # happens depends on how fast station starts the radio (a fixed wait was too short on a
+        # slow CI runner). Send short class C probes until one goes out.
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            probe = self.make_dnmsgC(rx2dr=5, plen=1)    # SF7: airtime ~40ms
+            self.probes.add(probe['seqno'])
+            self.ev.clear()
+            await self.ws.send(json.dumps(probe))
+            try:
+                await asyncio.wait_for(self.ev.wait(), 1.5)
+                logger.info('Class C probe sent - station has time sync')
+                await asyncio.sleep(2.0)     # probe done with TX, late probe dntxed drained
+                return
+            except asyncio.TimeoutError:
+                pass
+        raise asyncio.TimeoutError('no class C probe sent within %.0fs' % timeout)
+
     async def send_classC(self):
-        # Wait a while until station has synced time with SX130x
-        # otherwise class C gets rejected
-        await asyncio.sleep(3.0)
         try:
+            await self.wait_timesync()
             dnmsg1 = self.make_dnmsgC(rx2dr=0, plen=20)   # airtime: 1.3s
             dnmsg2 = self.make_dnmsgC(rx2dr=0, plen=20)   # cannot be sent - blocked previous (for 1s)
             self.exp_seqno.append(dnmsg1['seqno'])
